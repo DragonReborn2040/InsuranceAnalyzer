@@ -18,18 +18,38 @@ public static class DocumentDetailsProjection
         IReadOnlyList<DocumentQualityWarning> Warnings,
         bool HasPersistedDiagnostics);
 
+
     public sealed record Result(
         IReadOnlyList<Page> Pages,
         bool UsesPersistedDiagnostics)
     {
-        public int CharacterCount => Pages.Sum(x => x.CharacterCount);
-        public int OcrAttemptedCount => Pages.Count(x => x.OcrAttempted == true);
-        public int OcrSuccessCount => Pages.Count(x =>
-            string.Equals(x.Source, "PaddleOcr", StringComparison.OrdinalIgnoreCase));
-        public int NeedsReviewCount => Pages.Count(x => x.QualityStatus == "NeedsReview");
-        public int MissingCount => Pages.Count(x => x.QualityStatus == "Missing");
-        public int WarningCount => Pages.Sum(x => x.Warnings.Count);
+        public bool HasIncompletePersistedDiagnostics
+        { get; init; }
+
+        public int CharacterCount =>
+            Pages.Sum(x => x.CharacterCount);
+
+        public int OcrAttemptedCount =>
+            Pages.Count(x => x.OcrAttempted == true);
+
+        public int OcrSuccessCount =>
+            Pages.Count(x =>
+                string.Equals(
+                    x.Source,
+                    "PaddleOcr",
+                    StringComparison.OrdinalIgnoreCase));
+
+        public int NeedsReviewCount =>
+            Pages.Count(x => x.QualityStatus == "NeedsReview");
+
+        public int MissingCount =>
+            Pages.Count(x => x.QualityStatus == "Missing");
+
+        public int WarningCount =>
+            Pages.Sum(x => x.Warnings.Count);
     }
+
+
 
     public static Result Create(
         PolicyDocumentDto document,
@@ -37,26 +57,55 @@ public static class DocumentDetailsProjection
     {
         ArgumentNullException.ThrowIfNull(document);
 
-        if (persistedPages is { Count: > 0 })
+        if (persistedPages is not { Count: > 0 })
         {
-            var pages = persistedPages
-                .OrderBy(x => x.PageNumber)
-                .Select(x => new Page(
-                    x.PageNumber,
-                    x.ExtractedText ?? string.Empty,
-                    x.ExtractionSource,
-                    x.CharacterCount,
-                    x.OcrAttempted,
-                    x.QualityStatus,
-                    x.QualityWarnings ?? [],
-                    true))
-                .ToList();
-
-            return new Result(pages, true);
+            return new Result(
+                ParseLegacy(document.ExtractedText),
+                false);
         }
 
-        return new Result(ParseLegacy(document.ExtractedText), false);
+        var expectedCount = document.PageCount;
+
+        // Reject duplicate, invalid and unrelated page records.
+        var validPages = persistedPages
+            .Where(x =>
+                x.PolicyDocumentId == document.Id &&
+                x.PageNumber > 0 &&
+                (!expectedCount.HasValue ||
+                 x.PageNumber <= expectedCount.Value))
+            .GroupBy(x => x.PageNumber)
+            .Where(group => group.Count() == 1)
+            .Select(group => group.Single())
+            .OrderBy(x => x.PageNumber)
+            .ToList();
+
+        var complete =
+            expectedCount is > 0 &&
+            persistedPages.Count == expectedCount.Value &&
+            validPages.Count == expectedCount.Value &&
+            validPages
+                .Select(x => x.PageNumber)
+                .SequenceEqual(
+                    Enumerable.Range(1, expectedCount.Value));
+
+        var pages = validPages
+            .Select(x => new Page(
+                x.PageNumber,
+                x.ExtractedText ?? string.Empty,
+                x.ExtractionSource,
+                x.CharacterCount,
+                x.OcrAttempted,
+                x.QualityStatus,
+                x.QualityWarnings ?? [],
+                true))
+            .ToList();
+
+        return new Result(pages, complete)
+        {
+            HasIncompletePersistedDiagnostics = !complete
+        };
     }
+
 
     private static IReadOnlyList<Page> ParseLegacy(string? text)
     {

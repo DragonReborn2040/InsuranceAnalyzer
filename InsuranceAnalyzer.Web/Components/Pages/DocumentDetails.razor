@@ -45,13 +45,36 @@
             </div>
         }
 
-        @if (!details.UsesPersistedDiagnostics)
+        
+        @if (details.HasIncompletePersistedDiagnostics)
         {
-            <div class="message diagnostic-error" role="status">
-                <strong>Legacy diagnostics</strong>
-                Page-level diagnostics were not stored for this document. Text and source labels below are inferred from the original extraction output; OCR attempts and quality scores are unavailable.
+            <div class="message error diagnostic-error"
+                 role="alert">
+
+                <strong>Incomplete extraction diagnostics</strong>
+
+                <div>
+                    The stored page records do not match the
+                    document's expected page count or sequence.
+                    Only valid available page records are shown.
+                    Document-level diagnostic totals may be incomplete.
+                </div>
             </div>
         }
+        else if (!details.UsesPersistedDiagnostics)
+        {
+            <div class="message diagnostic-error"
+                 role="status">
+
+                <strong>Legacy diagnostics</strong>
+
+                Page-level diagnostics were not stored for this
+                document. Text and source labels below are
+                inferred from the original extraction output;
+                OCR attempts and quality scores are unavailable.
+            </div>
+        }
+
 
         <div class="details-grid">
             <section class="panel">

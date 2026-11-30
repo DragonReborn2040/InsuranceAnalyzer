@@ -20,7 +20,7 @@ public sealed class DocumentDetailsProjectionTests
     public void StructuredPages_TakePrecedenceOverCombinedText()
     {
         var pages = new[] { Page(1, "PdfPig", "abc", 3, false, "Good") };
-        var result = DocumentDetailsProjection.Create(Document("LEGACY TEXT"), pages);
+        var result = DocumentDetailsProjection.Create(Document("LEGACY TEXT") with { PageCount = 1 },pages);
         Assert.True(result.UsesPersistedDiagnostics);
         Assert.Single(result.Pages);
         Assert.Equal("abc", result.Pages[0].Text);
@@ -92,4 +92,97 @@ public sealed class DocumentDetailsProjectionTests
         Assert.Empty(result.Pages);
         Assert.Equal(0, result.CharacterCount);
     }
+
+    [Fact]
+    public void CompleteRecords_AreRecognizedAndOrdered()
+    {
+        var result = DocumentDetailsProjection.Create(
+            Document(),
+            [
+                Page(2, "PdfPig", "second", 6, false, "Good"),
+            Page(1, "PdfPig", "first", 5, false, "Good")
+            ]);
+
+        Assert.True(result.UsesPersistedDiagnostics);
+
+        Assert.False(
+            result.HasIncompletePersistedDiagnostics);
+
+        Assert.Equal(
+            new[] { 1, 2 },
+            result.Pages.Select(x => x.PageNumber));
+    }
+
+    [Fact]
+    public void MissingPage_IsDetectedWithoutLosingValidPage()
+    {
+        var result = DocumentDetailsProjection.Create(
+            Document() with { PageCount = 3 },
+            [
+                Page(1, "PdfPig", "first", 5, false, "Good"),
+            Page(3, "PdfPig", "third", 5, false, "Good")
+            ]);
+
+        Assert.False(result.UsesPersistedDiagnostics);
+
+        Assert.True(
+            result.HasIncompletePersistedDiagnostics);
+
+        Assert.Equal(
+            new[] { 1, 3 },
+            result.Pages.Select(x => x.PageNumber));
+
+        Assert.All(
+            result.Pages,
+            page => Assert.True(page.HasPersistedDiagnostics));
+    }
+
+    [Fact]
+    public void DuplicatePageNumbers_AreDetected()
+    {
+        var result = DocumentDetailsProjection.Create(
+            Document(),
+            [
+                Page(1, "PdfPig", "first", 5, false, "Good"),
+            Page(1, "PdfPig", "duplicate", 9, false, "Good")
+            ]);
+
+        Assert.False(result.UsesPersistedDiagnostics);
+
+        Assert.True(
+            result.HasIncompletePersistedDiagnostics);
+
+        // Ambiguous duplicates are excluded.
+        Assert.Empty(result.Pages);
+    }
+
+    [Fact]
+    public void InvalidOrUnrelatedPages_AreExcluded()
+    {
+        var result = DocumentDetailsProjection.Create(
+            Document(),
+            [
+                Page(1, "PdfPig", "valid", 5, false, "Good"),
+
+            Page(3, "PdfPig", "out of range", 12,
+                false, "Good"),
+
+            Page(2, "PdfPig", "wrong document", 14,
+                false, "Good") with
+            {
+                PolicyDocumentId = 999
+            }
+            ]);
+
+        Assert.False(result.UsesPersistedDiagnostics);
+
+        Assert.True(
+            result.HasIncompletePersistedDiagnostics);
+
+        var page = Assert.Single(result.Pages);
+
+        Assert.Equal(1, page.PageNumber);
+        Assert.Equal("valid", page.Text);
+    }
+
 }
