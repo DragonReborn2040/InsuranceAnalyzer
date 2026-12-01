@@ -1,7 +1,14 @@
 ﻿@page "/documents/{Id:int}"
+
 @using InsuranceAnalyzer.Application.Documents
+@using Microsoft.Extensions.Logging
+
+@implements IDisposable
+
 @inject IPolicyDocumentService DocumentService
 @inject NavigationManager Navigation
+@inject ILogger<DocumentDetails> Logger
+
 
 <PageTitle>Document Details | Insurance Analyzer</PageTitle>
 
@@ -91,17 +98,21 @@
 
             <section class="panel">
                 <div class="panel-heading"><div><h2>Extraction diagnostics</h2><p class="muted">Quality indicators for subsequent analysis.</p></div></div>
+
                 <div class="diagnostics-list">
-                    <DiagnosticRow Label="Text extraction" Value="@ExtractionResult" Success="@(details.CharacterCount > 0)" />
-                    <DiagnosticRow Label="Pages detected" Value="@PagesDetected" Success="@(document.PageCount > 0)" />
-                    <DiagnosticRow Label="Characters extracted" Value="@details.CharacterCount.ToString("N0")" Success="@(details.CharacterCount > 0)" />
-                    <DiagnosticRow Label="OCR attempted" Value="@(details.UsesPersistedDiagnostics ? $"{details.OcrAttemptedCount} page(s)" : "Unknown (legacy)")" Success="@(details.UsesPersistedDiagnostics)" />
-                    <DiagnosticRow Label="OCR text returned" Value="@($"{details.OcrSuccessCount} page(s)")" Success="@(details.UsesPersistedDiagnostics)" />
-                    <DiagnosticRow Label="Needs review" Value="@(details.UsesPersistedDiagnostics ? $"{details.NeedsReviewCount} page(s)" : "Not evaluated")" Success="@(details.UsesPersistedDiagnostics && details.NeedsReviewCount == 0)" />
-                    <DiagnosticRow Label="Missing text" Value="@(details.UsesPersistedDiagnostics ? $"{details.MissingCount} page(s)" : "Not evaluated")" Success="@(details.UsesPersistedDiagnostics && details.MissingCount == 0)" />
-                    <DiagnosticRow Label="Quality warnings" Value="@(details.UsesPersistedDiagnostics ? details.WarningCount.ToString("N0") : "Not evaluated")" Success="@(details.UsesPersistedDiagnostics && details.WarningCount == 0)" />
-                    <DiagnosticRow Label="Processing errors" Value="@(string.IsNullOrWhiteSpace(document.ProcessingError) ? "None" : "Yes")" Success="@(string.IsNullOrWhiteSpace(document.ProcessingError))" />
+
+                    @foreach (var item in
+                        DocumentDiagnosticPresentation.Create(
+                            document, details))
+                    {
+                        <DiagnosticRow @key="item.Label"
+                                       Label="@item.Label"
+                                       Value="@item.Value"
+                                       Severity="@item.Severity" />
+                    }
+
                 </div>
+
             </section>
         </div>
 
@@ -138,9 +149,17 @@
                                 <div class="page-warning-list" aria-label="Page quality warnings">
                                     @foreach (var warning in extractedpage.Warnings)
                                     {
-                                        <div class="page-warning" role="note">
-                                            <strong>@warning.Severity — @warning.Code:</strong> @warning.Message
+                                        <div class="page-warning @GetWarningClass(warning.Severity)"
+                                             role="note">
+
+                                            <strong>
+                                                @warning.Severity — @warning.Code:
+                                            </strong>
+
+                                            @warning.Message
+
                                         </div>
+
                                     }
                                 </div>
                             }
@@ -161,96 +180,117 @@
 </div>
 
 @code {
-    [Parameter] public int Id { get; set; }
-    private PolicyDocumentDto? document;
-    private DocumentDetailsProjection.Result? details;
-    private bool isLoading = true;
-    private string? loadError;
+    [Parameter]
+    public int Id { get; set; }
 
-    
-    protected override async Task OnParametersSetAsync()
+    private readonly DocumentDetailsLoadState loadState =
+        new();
+
+    private PolicyDocumentDto? document =>
+        loadState.Document;
+
+    private DocumentDetailsProjection.Result? details =>
+        loadState.Details;
+
+    private bool isLoading =>
+        loadState.IsLoading;
+
+    private string? loadError =>
+        loadState.LoadError;
+
+    protected override Task OnParametersSetAsync()
     {
-        isLoading = true;
-        loadError = null;
-        document = null;
-        details = null;
+        // Capture the requested ID before asynchronous
+        // loading begins.
+        var requestedId = Id;
 
-        try
-        {
-            document = await DocumentService.GetByIdAsync(Id);
-
-            if (document is not null)
-            {
-                var pages =
-                    await DocumentService.GetPagesAsync(Id);
-
-                details = DocumentDetailsProjection.Create(
-                    document,
-                    pages);
-            }
-        }
-        catch (Exception)
-        {
-            // Do not expose sensitive exception details
-            // in the browser.
-            loadError =
-                "Unable to load document details. " +
-                "Check the application logs and try again.";
-        }
-        finally
-        {
-            isLoading = false;
-        }
+        return loadState.LoadAsync(
+            requestedId,
+            DocumentService.GetByIdAsync,
+            DocumentService.GetPagesAsync,
+            Logger);
     }
 
-
-    private string ExtractionResult => document?.ProcessingStatus switch
+    private void BackToDocuments()
     {
-        "Completed" or "CompletedHybrid" when details?.CharacterCount > 0 => "Successful",
-        "PartiallyCompleted" => "Partially successful",
-        "Failed" => "Failed",
-        _ => document?.ProcessingStatus ?? "Unknown"
-    };
+        Navigation.NavigateTo("/documents");
+    }
 
-    private string PagesDetected => document?.PageCount?.ToString() ?? "Unknown";
-    private void BackToDocuments() => Navigation.NavigateTo("/documents");
-
-    private static string SourceLabel(string source) => source switch
+    public void Dispose()
     {
-        "PdfPig" => "PdfPig (native text)",
-        "PaddleOcr" => "PaddleOCR",
-        "None" => "None",
-        _ => "Unknown"
-    };
+        loadState.Dispose();
+    }
 
-    private static string QualityLabel(string status) => status switch
-    {
-        "Good" => "Good",
-        "NeedsReview" => "Needs review",
-        "Missing" => "Missing text",
-        _ => "Not evaluated"
-    };
+    private static string SourceLabel(string source) =>
+        source switch
+        {
+            "PdfPig" => "PdfPig (native text)",
+            "PaddleOcr" => "PaddleOCR",
+            "None" => "None",
+            _ => "Unknown"
+        };
 
-    private static string GetQualityClass(string status) => status switch
-    {
-        "Good" => "diagnostic-status success",
-        "NeedsReview" => "diagnostic-status warning",
-        "Missing" => "diagnostic-status failure",
-        _ => "diagnostic-status neutral"
-    };
+    private static string QualityLabel(string status) =>
+        status switch
+        {
+            "Good" => "Good",
+            "NeedsReview" => "Needs review",
+            "Missing" => "Missing text",
+            _ => "Not evaluated"
+        };
 
-    private static string GetStatusClass(string status) => status.ToLowerInvariant() switch
+    private static string GetQualityClass(string status) =>
+        status switch
+        {
+            "Good" => "diagnostic-status success",
+
+            "NeedsReview" => "diagnostic-status warning",
+
+            "Missing" => "diagnostic-status failure",
+
+            _ => "diagnostic-status neutral"
+        };
+
+    private static string GetWarningClass(
+        string? severity)
     {
-        "completed" or "completedhybrid" => "diagnostic-status success",
-        "partiallycompleted" or "needsocr" => "diagnostic-status warning",
-        "failed" => "diagnostic-status failure",
-        _ => "diagnostic-status neutral"
-    };
+        return DocumentDiagnosticPresentation
+            .GetWarningSeverity(severity) switch
+        {
+            DiagnosticSeverity.Failure =>
+                "page-warning-error",
+
+            DiagnosticSeverity.Warning =>
+                "page-warning-attention",
+
+            _ => "page-warning-neutral"
+        };
+    }
+
+    private static string GetStatusClass(string status) =>
+        status?.ToLowerInvariant() switch
+        {
+            "completed" or "completedhybrid" =>
+                "diagnostic-status success",
+
+            "partiallycompleted" or "needsocr" =>
+                "diagnostic-status warning",
+
+            "failed" =>
+                "diagnostic-status failure",
+
+            _ => "diagnostic-status neutral"
+        };
 
     private static string FormatFileSize(long bytes)
     {
-        if (bytes >= 1024L * 1024L) return $"{bytes / 1024d / 1024d:N2} MB";
-        if (bytes >= 1024L) return $"{bytes / 1024d:N1} KB";
+        if (bytes >= 1024L * 1024L)
+            return $"{bytes / 1024d / 1024d:N2} MB";
+
+        if (bytes >= 1024L)
+            return $"{bytes / 1024d:N1} KB";
+
         return $"{bytes:N0} bytes";
     }
 }
+

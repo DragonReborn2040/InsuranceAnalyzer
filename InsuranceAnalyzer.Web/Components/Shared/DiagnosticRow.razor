@@ -1,26 +1,26 @@
-﻿<div class="diagnostic-row">
+﻿
+<div class="diagnostic-row">
 
     <div class="diagnostic-left">
 
-        <span class="diagnostic-indicator @(Success ? "ok" : "attention")">
-            @(Success ? "✓" : "!")
+        <span class="diagnostic-indicator @IndicatorClass"
+              role="img"
+              aria-label="@SeverityLabel"
+              title="@SeverityLabel">
+
+            @IndicatorSymbol
+
         </span>
 
-        <span>
-            @Label
-        </span>
+        <span>@Label</span>
 
     </div>
 
-    <strong>
-        @Value
-    </strong>
+    <strong>@Value</strong>
 
 </div>
 
-
 @code {
-
     [Parameter]
     public string Label { get; set; } = string.Empty;
 
@@ -28,6 +28,30 @@
     public string Value { get; set; } = string.Empty;
 
     [Parameter]
-    public bool Success { get; set; }
+    public DiagnosticSeverity Severity { get; set; }
+        = DiagnosticSeverity.Neutral;
 
+    private string IndicatorClass => Severity switch
+    {
+        DiagnosticSeverity.Success => "ok",
+        DiagnosticSeverity.Warning => "attention",
+        DiagnosticSeverity.Failure => "failure",
+        _ => "neutral"
+    };
+
+    private string IndicatorSymbol => Severity switch
+    {
+        DiagnosticSeverity.Success => "✓",
+        DiagnosticSeverity.Warning => "!",
+        DiagnosticSeverity.Failure => "×",
+        _ => "i"
+    };
+
+    private string SeverityLabel => Severity switch
+    {
+        DiagnosticSeverity.Success => "Success",
+        DiagnosticSeverity.Warning => "Warning",
+        DiagnosticSeverity.Failure => "Failure",
+        _ => "Information"
+    };
 }

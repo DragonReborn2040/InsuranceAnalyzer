@@ -293,3 +293,107 @@
     gap: 10px;
     flex-wrap: wrap;
 }
+
+/* =====================================================
+   Phase 2 Stabilization C
+   Diagnostic reliability and severity presentation
+   ===================================================== */
+
+/* Diagnostic row indicators */
+
+::deep .diagnostic-indicator {
+    flex-shrink: 0;
+}
+
+    ::deep .diagnostic-indicator.ok {
+        background: #e6f6ee;
+        color: #12834e;
+    }
+
+    ::deep .diagnostic-indicator.attention {
+        background: #fff3d8;
+        color: #946100;
+    }
+
+    ::deep .diagnostic-indicator.failure {
+        background: #fdecec;
+        color: #b12b2b;
+    }
+
+    ::deep .diagnostic-indicator.neutral {
+        background: #eef2f8;
+        color: #5f6e84;
+    }
+
+/* Allow long diagnostic values to wrap. */
+
+::deep .diagnostic-row strong {
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+
+/* Informational document banners */
+
+.diagnostic-info {
+    background: #edf3fb;
+    color: #405b80;
+    border: 1px solid #d7e4f5;
+}
+
+
+/* Individual page diagnostics */
+
+.page-warning-list {
+    background: #ffffff;
+    padding: 10px 12px;
+    gap: 8px;
+}
+
+.page-warning {
+    padding: 9px 12px;
+    border-radius: 6px;
+    border-left: 3px solid transparent;
+    line-height: 1.5;
+}
+
+.page-warning-error {
+    background: #fff0f0;
+    color: #a52d2d;
+    border-left-color: #c73b3b;
+}
+
+.page-warning-attention {
+    background: #fff7e6;
+    color: #795500;
+    border-left-color: #d99a22;
+}
+
+.page-warning-neutral {
+    background: #f0f4fa;
+    color: #5f6e84;
+    border-left-color: #8ba0be;
+}
+
+
+/* Diagnostic badges inside page headers */
+
+.extracted-page-header .diagnostic-status.success {
+    background: #eaf7f0;
+    color: #19724a;
+}
+
+.extracted-page-header .diagnostic-status.warning {
+    background: #fff5dc;
+    color: #946100;
+}
+
+.extracted-page-header .diagnostic-status.failure {
+    background: #fdecec;
+    color: #b12b2b;
+}
+
+.extracted-page-header .diagnostic-status.neutral {
+    background: #eef2f8;
+    color: #5f6e84;
+}

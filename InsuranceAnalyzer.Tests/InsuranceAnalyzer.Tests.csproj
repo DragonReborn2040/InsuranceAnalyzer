@@ -23,6 +23,7 @@
     <ProjectReference Include="..\InsuranceAnalyzer.CalculationEngine\InsuranceAnalyzer.CalculationEngine.csproj" />
 	<ProjectReference Include="..\InsuranceAnalyzer.Application\InsuranceAnalyzer.Application.csproj" />
 	<ProjectReference Include="..\InsuranceAnalyzer.Infrastructure\InsuranceAnalyzer.Infrastructure.csproj" />
+	<ProjectReference Include="..\InsuranceAnalyzer.Web\InsuranceAnalyzer.Web.csproj" />
   </ItemGroup>
 
 </Project>
