@@ -122,9 +122,12 @@ public sealed class HybridPdfTextExtractionService
                     var ocrText =
                         NormalizeText(rawOcrText);
 
-                    // Preserve the existing requirement for
-                    // accepting OCR as meaningful output.
-                    if (MeetsMeaningfulTextThreshold(ocrText))
+                    // Accept readable short OCR text when native text
+                    // is unavailable. Otherwise, prefer native text
+                    // unless OCR meets the existing quality threshold.
+                    if (ContainsReadableText(ocrText) &&
+                        (!ContainsReadableText(text) ||
+                         MeetsMeaningfulTextThreshold(ocrText)))
                     {
                         text = ocrText;
                         source = DocumentExtractionSource.PaddleOcr;

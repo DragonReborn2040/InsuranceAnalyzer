@@ -34,6 +34,21 @@ public sealed class HybridPdfTextExtractionServiceTests
         "",
         DocumentExtractionSource.None,
         true)]
+    [InlineData(
+    "",
+    "Lorem ipsum dolor sit",
+    DocumentExtractionSource.PaddleOcr,
+    true)]
+    [InlineData(
+    "",
+    "75000",
+    DocumentExtractionSource.PaddleOcr,
+    true)]
+    [InlineData(
+    "",
+    "@#$%",
+    DocumentExtractionSource.None,
+    true)]
     public async Task ExtractAsync_SelectsBestAvailableText(
         string nativeText,
         string ocrText,
@@ -105,6 +120,15 @@ public sealed class HybridPdfTextExtractionServiceTests
             if (expectedSource == DocumentExtractionSource.PdfPig &&
                 nativeText == "Policy 123")
             {
+                Assert.Contains(
+                    page.QualityWarnings,
+                    warning => warning.Code == "SHORT_TEXT");
+            }
+            if (expectedSource == DocumentExtractionSource.PaddleOcr &&
+    ocrText.Count(char.IsLetterOrDigit) < 20)
+            {
+                Assert.Equal("NeedsReview", page.QualityStatus);
+
                 Assert.Contains(
                     page.QualityWarnings,
                     warning => warning.Code == "SHORT_TEXT");
