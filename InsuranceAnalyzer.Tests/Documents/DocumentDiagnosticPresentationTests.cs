@@ -50,7 +50,7 @@ public sealed class DocumentDiagnosticPresentationTests
         string label)
     {
         return Assert.Single(
-            items.Where(x => x.Label == label));
+    items, x => x.Label == label);
     }
 
     [Fact]
