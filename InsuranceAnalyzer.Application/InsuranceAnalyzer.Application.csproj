@@ -8,4 +8,7 @@
     <PackageReference Include="Microsoft.Extensions.Options" Version="11.0.0" />
   </ItemGroup>
   <ItemGroup><ProjectReference Include="..\InsuranceAnalyzer.Core\InsuranceAnalyzer.Core.csproj" /></ItemGroup>
+  <ItemGroup>
+    <Folder Include="Ai\" />
+  </ItemGroup>
 </Project>

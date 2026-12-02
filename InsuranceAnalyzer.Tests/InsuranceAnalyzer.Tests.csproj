@@ -26,4 +26,8 @@
 	<ProjectReference Include="..\InsuranceAnalyzer.Web\InsuranceAnalyzer.Web.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Folder Include="Ai\" />
+  </ItemGroup>
+
 </Project>
