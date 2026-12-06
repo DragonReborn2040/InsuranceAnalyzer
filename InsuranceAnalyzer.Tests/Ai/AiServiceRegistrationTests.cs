@@ -48,12 +48,10 @@ public sealed class AiServiceRegistrationTests
     }
 
     [Fact]
-    public async Task OpenAiProviderIsWiredButCannotTransmitPolicyDataYet()
+    public void OpenAiProviderIsWiredWithoutSendingPolicyData()
     {
         using var services = Services(true, "OpenAI", "test-key", "test-model");
         using var scope = services.CreateScope();
-        var provider = Assert.IsType<OpenAiPolicyExtractionProvider>(scope.ServiceProvider.GetRequiredService<IAiPolicyExtractionProvider>());
-        await Assert.ThrowsAsync<NotSupportedException>(async () => await provider.ExtractAsync(
-            new AiPolicyExtractionRequest(1, new[] { new AiExtractionPage(1, "text", "Good", "PdfPig") })));
+        Assert.IsType<OpenAiPolicyExtractionProvider>(scope.ServiceProvider.GetRequiredService<IAiPolicyExtractionProvider>());
     }
 }

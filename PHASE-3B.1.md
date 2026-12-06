@@ -26,4 +26,4 @@ Do not commit keys or send real policy data. Restore disabled default after conf
 
 The existing UI should behave identically in both configurations. Real requests, prompt/schema construction and semantic evidence interpretation belong to later subphases.
 
-Build and test execution is pending on a .NET 10 SDK environment.
+Phase 3B.1 was verified locally: 76 passed, 0 failed, 1 known manual OCR test skipped (77 total).

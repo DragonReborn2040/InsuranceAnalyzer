@@ -36,8 +36,14 @@ public sealed record AiBenefit(
     AiField<int?> PolicyYear,
     AiField<string> Description,
     AiField<string>? Currency = null,
-    AiField<AiEligibilityType?> Eligibility = null,
-    AiField<string>? EligibilityConditions = null);
+    AiField<AiEligibilityType?>? Eligibility = null,
+    AiField<string>? EligibilityConditions = null,
+    AiField<decimal?>? Percentage = null,
+    AiField<string>? CalculationBasis = null,
+    AiField<string>? CalculationRule = null,
+    AiField<string>? PaymentTiming = null,
+    AiField<string>? ApplicablePolicyYears = null,
+    AiField<string>? AdjustmentRule = null);
 
 // A surrender value is intentionally not assumed to be a guaranteed value.
 public sealed record AiSurrenderValue(
@@ -46,11 +52,15 @@ public sealed record AiSurrenderValue(
     AiField<AiGuaranteeType?> Guarantee,
     AiField<string> Conditions,
     AiField<string>? Currency = null,
-    AiField<AiEligibilityType?> Eligibility = null,
-    AiField<decimal?>? SurrenderFactorPercent = null);
+    AiField<AiEligibilityType?>? Eligibility = null,
+    AiField<decimal?>? SurrenderFactorPercent = null,
+    AiField<AiSurrenderValueType?>? Type = null,
+    AiField<string>? CalculationBasis = null,
+    AiField<string>? CalculationRule = null,
+    AiField<string>? AdjustmentRule = null);
 
 public sealed record AiPolicyClause(
-    string Category,
+    AiField<string> Category,
     AiField<string> Text);
 
 public sealed record AiExtractionIssue(

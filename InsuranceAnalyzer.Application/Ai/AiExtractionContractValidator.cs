@@ -91,6 +91,15 @@ public static class AiExtractionContractValidator
         foreach (var benefit in result.Benefits)
         {
             if (benefit is null) { errors.Add("Null benefit."); continue; }
+            Check(benefit.Type, "Benefit.Type");
+            Check(benefit.Guarantee, "Benefit.Guarantee");
+            Optional(benefit.Eligibility, "Benefit.Eligibility");
+            Optional(benefit.Percentage, "Benefit.Percentage");
+            Optional(benefit.CalculationBasis, "Benefit.CalculationBasis");
+            Optional(benefit.CalculationRule, "Benefit.CalculationRule");
+            Optional(benefit.PaymentTiming, "Benefit.PaymentTiming");
+            Optional(benefit.ApplicablePolicyYears, "Benefit.ApplicablePolicyYears");
+            Optional(benefit.AdjustmentRule, "Benefit.AdjustmentRule");
             Check(benefit.Amount, "Benefit.Amount");
             Check(benefit.PolicyYear, "Benefit.PolicyYear");
             Check(benefit.Description, "Benefit.Description");
@@ -100,6 +109,12 @@ public static class AiExtractionContractValidator
         foreach (var item in result.SurrenderValues)
         {
             if (item is null) { errors.Add("Null surrender value."); continue; }
+            Check(item.Guarantee, "Surrender.Guarantee");
+            Optional(item.Type, "Surrender.Type");
+            Optional(item.Eligibility, "Surrender.Eligibility");
+            Optional(item.CalculationBasis, "Surrender.CalculationBasis");
+            Optional(item.CalculationRule, "Surrender.CalculationRule");
+            Optional(item.AdjustmentRule, "Surrender.AdjustmentRule");
             Check(item.PolicyYear, "Surrender.PolicyYear");
             Check(item.Amount, "Surrender.Amount");
             Check(item.Conditions, "Surrender.Conditions");
@@ -109,6 +124,7 @@ public static class AiExtractionContractValidator
         foreach (var clause in result.Clauses)
         {
             if (clause is null) { errors.Add("Null clause."); continue; }
+            Check(clause.Category, "Clause.Category");
             Check(clause.Text, "Clause.Text");
         }
         foreach (var issue in result.Issues)

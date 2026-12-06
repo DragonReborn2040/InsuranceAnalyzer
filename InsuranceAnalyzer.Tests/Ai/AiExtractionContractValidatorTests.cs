@@ -56,9 +56,9 @@ public sealed class AiExtractionContractValidatorTests
     [Fact]
     public void GuaranteedAndNonGuaranteedBenefitsRemainDistinct()
     {
-        var guaranteed = new AiBenefit(AiBenefitType.Maturity, AiGuaranteeType.Guaranteed,
+        var guaranteed = new AiBenefit(new AiField<AiBenefitType?>(AiBenefitType.Maturity, AiValueStatus.Extracted), new AiField<AiGuaranteeType?>(AiGuaranteeType.Guaranteed, AiValueStatus.Extracted),
             new AiField<decimal?>(100000m, AiValueStatus.Extracted), Missing<int?>(), Missing<string>());
-        var nonguaranteed = guaranteed with { Guarantee = AiGuaranteeType.NonGuaranteed };
+        var nonguaranteed = guaranteed with { Guarantee = new AiField<AiGuaranteeType?>(AiGuaranteeType.NonGuaranteed, AiValueStatus.Extracted) };
         Assert.NotEqual(guaranteed.Guarantee, nonguaranteed.Guarantee);
     }
 

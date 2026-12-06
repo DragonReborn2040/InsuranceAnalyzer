@@ -1,26 +1,44 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using InsuranceAnalyzer.Application.Ai;
-using OpenAI;
-using OpenAI.Chat;
 
 namespace InsuranceAnalyzer.Infrastructure.Ai;
 
-// Phase 3B.1: SDK wiring only. No policy data is transmitted until 3B.2.
-public sealed class OpenAiPolicyExtractionProvider : IAiPolicyExtractionProvider
+public sealed class OpenAiPolicyExtractionProvider(IOpenAiPolicyTransport transport)
+    : IAiPolicyExtractionProvider
 {
-    private readonly ChatClient _client;
-
-    public OpenAiPolicyExtractionProvider(OpenAIClient client, string model)
+    private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        ArgumentNullException.ThrowIfNull(client);
-        ArgumentException.ThrowIfNullOrWhiteSpace(model);
-        _client = client.GetChatClient(model);
-    }
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        RespectRequiredConstructorParameters = true,
+        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) }
+    };
 
-    public Task<AiPolicyExtractionResult> ExtractAsync(
+    public async Task<AiPolicyExtractionResult> ExtractAsync(
         AiPolicyExtractionRequest request, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        AiExtractionContractValidator.ValidateRequest(request);
-        throw new NotSupportedException("OpenAI extraction requires the Phase 3B.2 prompt and schema.");
+        var pageData = PolicyExtractionPrompt.BuildUserContent(request);
+        var schema = PolicyExtractionSchema.Create();
+        var json = await transport.CompleteAsync(PolicyExtractionPrompt.Instructions, pageData,
+            schema, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        PolicyExtractionSchema.Validate(json, schema);
+        var p = JsonSerializer.Deserialize<PolicyExtractionPayload>(json, JsonOptions)
+            ?? throw new JsonException("Empty extraction response.");
+        var result = new AiPolicyExtractionResult(request.DocumentId, "OpenAI", p.Status,
+            p.PolicyNumber, p.InsurerName, p.PolicyTermYears, p.Benefits, p.SurrenderValues,
+            p.Clauses, p.Issues, p.ProductName, p.CommencementDate, p.MaturityDate,
+            p.PremiumAmount, p.PremiumFrequency, p.PremiumPaymentTermYears, p.SumAssured, p.Currency);
+        var errors = AiExtractionContractValidator.ValidateResult(request, result);
+        if (errors.Count != 0)
+            throw new InvalidOperationException("OpenAI extraction contract validation failed.");
+        // Conservative: any non-good input page means the extraction needs human review,
+        // even when the model did not cite it.
+        if (result.Status != AiExtractionStatus.Failed &&
+            request.Pages.Any(page => page.QualityStatus != "Good"))
+            result = result with { Status = AiExtractionStatus.NeedsReview };
+        return result;
     }
 }

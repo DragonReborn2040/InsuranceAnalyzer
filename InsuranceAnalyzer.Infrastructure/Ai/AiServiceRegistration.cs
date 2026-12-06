@@ -21,6 +21,15 @@ public static class AiServiceRegistration
                 "Enabled OpenAI extraction requires an API key and model.")
             .ValidateOnStart();
 
+        services.AddSingleton<IOpenAiPolicyTransport>(sp =>
+        {
+            var options = sp.GetRequiredService<IOptions<AiExtractionOptions>>().Value;
+            if (!options.Enabled || options.Provider != "OpenAI")
+                throw new InvalidOperationException("OpenAI transport is not enabled.");
+            return new OpenAiPolicyTransport(new OpenAIClient(options.OpenAI.ApiKey!)
+                .GetChatClient(options.OpenAI.Model!));
+        });
+
         services.AddScoped<IAiPolicyExtractionProvider>(sp =>
         {
             var options = sp.GetRequiredService<IOptions<AiExtractionOptions>>().Value;
@@ -29,7 +38,7 @@ public static class AiServiceRegistration
             {
                 "Mock" => new MockAiPolicyExtractionProvider(),
                 "OpenAI" => new OpenAiPolicyExtractionProvider(
-                    new OpenAIClient(options.OpenAI.ApiKey!), options.OpenAI.Model!),
+                    sp.GetRequiredService<IOpenAiPolicyTransport>()),
                 _ => throw new InvalidOperationException("Unsupported AI provider.")
             };
         });
