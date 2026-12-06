@@ -6,6 +6,13 @@ public enum AiGuaranteeType { Guaranteed, NonGuaranteed, Unspecified }
 public enum AiEligibilityType { Unspecified, Unconditional, Conditional }
 public enum AiBenefitType { Surrender, GuaranteedSurrender, SpecialSurrender, Maturity, Survival, Bonus, Rider, Other }
 public enum AiIssueSeverity { Information, Warning, Error }
+public enum AiSurrenderValueType
+{
+    Unspecified,
+    GuaranteedSurrenderValue,
+    SpecialSurrenderValue,
+    Other
+}
 
 // Page numbers are one-based physical PDF page numbers, not text offsets.
 public sealed record AiSourceReference(int PageNumber, string? Excerpt = null);
@@ -23,23 +30,23 @@ public sealed record AiField<T>(
     IReadOnlyList<AiAlternative<T>>? Alternatives = null);
 
 public sealed record AiBenefit(
-    AiBenefitType Type,
-    AiGuaranteeType Guarantee,
+    AiField<AiBenefitType?> Type,
+    AiField<AiGuaranteeType?> Guarantee,
     AiField<decimal?> Amount,
     AiField<int?> PolicyYear,
     AiField<string> Description,
     AiField<string>? Currency = null,
-    AiEligibilityType Eligibility = AiEligibilityType.Unspecified,
+    AiField<AiEligibilityType?> Eligibility = null,
     AiField<string>? EligibilityConditions = null);
 
 // A surrender value is intentionally not assumed to be a guaranteed value.
 public sealed record AiSurrenderValue(
     AiField<int?> PolicyYear,
     AiField<decimal?> Amount,
-    AiGuaranteeType Guarantee,
+    AiField<AiGuaranteeType?> Guarantee,
     AiField<string> Conditions,
     AiField<string>? Currency = null,
-    AiEligibilityType Eligibility = AiEligibilityType.Unspecified,
+    AiField<AiEligibilityType?> Eligibility = null,
     AiField<decimal?>? SurrenderFactorPercent = null);
 
 public sealed record AiPolicyClause(
