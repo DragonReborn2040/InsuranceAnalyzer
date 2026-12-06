@@ -22,7 +22,7 @@ public static class AiExtractionContractValidator
         ValidateRequest(request);
         ArgumentNullException.ThrowIfNull(result);
         var errors = new List<string>();
-        var validPages = request.Pages.Select(p => p.PageNumber).ToHashSet();
+        var validPages = request.Pages.ToDictionary(p => p.PageNumber);
         if (result.DocumentId != request.DocumentId) errors.Add("Document ID mismatch.");
         if (string.IsNullOrWhiteSpace(result.Provider)) errors.Add("Provider must be specified.");
         if (result.Benefits is null || result.SurrenderValues is null ||
@@ -41,15 +41,50 @@ public static class AiExtractionContractValidator
                 errors.Add($"{name}: extracted fields require a value.");
             if (field.Status == AiValueStatus.Conflicting && (field.Alternatives?.Count ?? 0) < 2)
                 errors.Add($"{name}: conflicting fields require at least two alternatives.");
+            if (!Enum.IsDefined(field.Status)) errors.Add($"{name}: invalid field status.");
+            if (field.Status == AiValueStatus.Extracted &&
+                !(field.Sources?.Any(s => s is not null && !string.IsNullOrWhiteSpace(s.Excerpt)) ?? false))
+                errors.Add($"{name}: extracted fields require source evidence.");
+            if (field.Status == AiValueStatus.Conflicting && field.Value is not null)
+                errors.Add($"{name}: conflicting fields cannot select a value.");
+            if (field.Alternatives is not null)
+            {
+                if (field.Alternatives.Where(a => a is not null).Select(a => a.Value).Distinct().Count() != field.Alternatives.Count)
+                    errors.Add($"{name}: alternatives must be distinct.");
+                foreach (var alternative in field.Alternatives)
+                {
+                    if (alternative is null || alternative.Value is null ||
+                        !(alternative.Sources?.Any(s => s is not null && !string.IsNullOrWhiteSpace(s.Excerpt)) ?? false))
+                    { errors.Add($"{name}: alternatives require values and individual evidence."); continue; }
+                    CheckSources(alternative.Sources, name);
+                }
+            }
             CheckSources(field.Sources, name);
         }
         void CheckSources(IReadOnlyList<AiSourceReference>? sources, string name)
         {
             if (sources is null) return;
             foreach (var s in sources)
-                if (s is null || !validPages.Contains(s.PageNumber))
+                {
+                if (s is null || !validPages.TryGetValue(s.PageNumber, out var page))
                     errors.Add($"{name}: invalid source page reference.");
+                else if (page.QualityStatus == "Missing" || string.IsNullOrWhiteSpace(page.Text))
+                    errors.Add($"{name}: source page has no usable text.");
+                else if (!string.IsNullOrWhiteSpace(s.Excerpt) &&
+                    !Normalize(page.Text).Contains(Normalize(s.Excerpt), StringComparison.Ordinal))
+                    errors.Add($"{name}: source excerpt does not occur on the cited page.");
+            }
         }
+        static string Normalize(string value) => string.Join(" ", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        void Optional<T>(AiField<T>? field, string name) { if (field is not null) Check(field, name); }
+        Optional(result.ProductName, "ProductName");
+        Optional(result.CommencementDate, "CommencementDate");
+        Optional(result.MaturityDate, "MaturityDate");
+        Optional(result.PremiumAmount, "PremiumAmount");
+        Optional(result.PremiumFrequency, "PremiumFrequency");
+        Optional(result.PremiumPaymentTermYears, "PremiumPaymentTermYears");
+        Optional(result.SumAssured, "SumAssured");
+        Optional(result.Currency, "Currency");
         Check(result.PolicyNumber, "PolicyNumber");
         Check(result.InsurerName, "InsurerName");
         Check(result.PolicyTermYears, "PolicyTermYears");
@@ -59,6 +94,8 @@ public static class AiExtractionContractValidator
             Check(benefit.Amount, "Benefit.Amount");
             Check(benefit.PolicyYear, "Benefit.PolicyYear");
             Check(benefit.Description, "Benefit.Description");
+            Optional(benefit.Currency, "Benefit.Currency");
+            Optional(benefit.EligibilityConditions, "Benefit.EligibilityConditions");
         }
         foreach (var item in result.SurrenderValues)
         {
@@ -66,6 +103,8 @@ public static class AiExtractionContractValidator
             Check(item.PolicyYear, "Surrender.PolicyYear");
             Check(item.Amount, "Surrender.Amount");
             Check(item.Conditions, "Surrender.Conditions");
+            Optional(item.Currency, "Surrender.Currency");
+            Optional(item.SurrenderFactorPercent, "Surrender.Factor");
         }
         foreach (var clause in result.Clauses)
         {

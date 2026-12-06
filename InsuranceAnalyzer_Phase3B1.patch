@@ -1,0 +1,433 @@
+diff --git a/InsuranceAnalyzer.Application/Ai/AiExtractionContractValidator.cs b/InsuranceAnalyzer.Application/Ai/AiExtractionContractValidator.cs
+index 7d2c914..f057073 100644
+--- a/InsuranceAnalyzer.Application/Ai/AiExtractionContractValidator.cs
++++ b/InsuranceAnalyzer.Application/Ai/AiExtractionContractValidator.cs
+@@ -22,7 +22,7 @@ public static class AiExtractionContractValidator
+         ValidateRequest(request);
+         ArgumentNullException.ThrowIfNull(result);
+         var errors = new List<string>();
+-        var validPages = request.Pages.Select(p => p.PageNumber).ToHashSet();
++        var validPages = request.Pages.ToDictionary(p => p.PageNumber);
+         if (result.DocumentId != request.DocumentId) errors.Add("Document ID mismatch.");
+         if (string.IsNullOrWhiteSpace(result.Provider)) errors.Add("Provider must be specified.");
+         if (result.Benefits is null || result.SurrenderValues is null ||
+@@ -41,15 +41,50 @@ public static class AiExtractionContractValidator
+                 errors.Add($"{name}: extracted fields require a value.");
+             if (field.Status == AiValueStatus.Conflicting && (field.Alternatives?.Count ?? 0) < 2)
+                 errors.Add($"{name}: conflicting fields require at least two alternatives.");
++            if (!Enum.IsDefined(field.Status)) errors.Add($"{name}: invalid field status.");
++            if (field.Status == AiValueStatus.Extracted &&
++                !(field.Sources?.Any(s => s is not null && !string.IsNullOrWhiteSpace(s.Excerpt)) ?? false))
++                errors.Add($"{name}: extracted fields require source evidence.");
++            if (field.Status == AiValueStatus.Conflicting && field.Value is not null)
++                errors.Add($"{name}: conflicting fields cannot select a value.");
++            if (field.Alternatives is not null)
++            {
++                if (field.Alternatives.Where(a => a is not null).Select(a => a.Value).Distinct().Count() != field.Alternatives.Count)
++                    errors.Add($"{name}: alternatives must be distinct.");
++                foreach (var alternative in field.Alternatives)
++                {
++                    if (alternative is null || alternative.Value is null ||
++                        !(alternative.Sources?.Any(s => s is not null && !string.IsNullOrWhiteSpace(s.Excerpt)) ?? false))
++                    { errors.Add($"{name}: alternatives require values and individual evidence."); continue; }
++                    CheckSources(alternative.Sources, name);
++                }
++            }
+             CheckSources(field.Sources, name);
+         }
+         void CheckSources(IReadOnlyList<AiSourceReference>? sources, string name)
+         {
+             if (sources is null) return;
+             foreach (var s in sources)
+-                if (s is null || !validPages.Contains(s.PageNumber))
++                {
++                if (s is null || !validPages.TryGetValue(s.PageNumber, out var page))
+                     errors.Add($"{name}: invalid source page reference.");
++                else if (page.QualityStatus == "Missing" || string.IsNullOrWhiteSpace(page.Text))
++                    errors.Add($"{name}: source page has no usable text.");
++                else if (!string.IsNullOrWhiteSpace(s.Excerpt) &&
++                    !Normalize(page.Text).Contains(Normalize(s.Excerpt), StringComparison.Ordinal))
++                    errors.Add($"{name}: source excerpt does not occur on the cited page.");
++            }
+         }
++        static string Normalize(string value) => string.Join(" ", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
++        void Optional<T>(AiField<T>? field, string name) { if (field is not null) Check(field, name); }
++        Optional(result.ProductName, "ProductName");
++        Optional(result.CommencementDate, "CommencementDate");
++        Optional(result.MaturityDate, "MaturityDate");
++        Optional(result.PremiumAmount, "PremiumAmount");
++        Optional(result.PremiumFrequency, "PremiumFrequency");
++        Optional(result.PremiumPaymentTermYears, "PremiumPaymentTermYears");
++        Optional(result.SumAssured, "SumAssured");
++        Optional(result.Currency, "Currency");
+         Check(result.PolicyNumber, "PolicyNumber");
+         Check(result.InsurerName, "InsurerName");
+         Check(result.PolicyTermYears, "PolicyTermYears");
+@@ -59,6 +94,8 @@ public static class AiExtractionContractValidator
+             Check(benefit.Amount, "Benefit.Amount");
+             Check(benefit.PolicyYear, "Benefit.PolicyYear");
+             Check(benefit.Description, "Benefit.Description");
++            Optional(benefit.Currency, "Benefit.Currency");
++            Optional(benefit.EligibilityConditions, "Benefit.EligibilityConditions");
+         }
+         foreach (var item in result.SurrenderValues)
+         {
+@@ -66,6 +103,8 @@ public static class AiExtractionContractValidator
+             Check(item.PolicyYear, "Surrender.PolicyYear");
+             Check(item.Amount, "Surrender.Amount");
+             Check(item.Conditions, "Surrender.Conditions");
++            Optional(item.Currency, "Surrender.Currency");
++            Optional(item.SurrenderFactorPercent, "Surrender.Factor");
+         }
+         foreach (var clause in result.Clauses)
+         {
+diff --git a/InsuranceAnalyzer.Application/Ai/AiExtractionContracts.cs b/InsuranceAnalyzer.Application/Ai/AiExtractionContracts.cs
+index 59787fe..2c73baf 100644
+--- a/InsuranceAnalyzer.Application/Ai/AiExtractionContracts.cs
++++ b/InsuranceAnalyzer.Application/Ai/AiExtractionContracts.cs
+@@ -2,7 +2,8 @@ namespace InsuranceAnalyzer.Application.Ai;
+ 
+ public enum AiExtractionStatus { Completed, NeedsReview, NoFindings, Failed }
+ public enum AiValueStatus { Extracted, Missing, Ambiguous, Conflicting }
+-public enum AiGuaranteeType { Guaranteed, NonGuaranteed, Conditional, Unspecified }
++public enum AiGuaranteeType { Guaranteed, NonGuaranteed, Unspecified }
++public enum AiEligibilityType { Unspecified, Unconditional, Conditional }
+ public enum AiBenefitType { Surrender, GuaranteedSurrender, SpecialSurrender, Maturity, Survival, Bonus, Rider, Other }
+ public enum AiIssueSeverity { Information, Warning, Error }
+ 
+@@ -12,12 +13,14 @@ public sealed record AiExtractionPage(int PageNumber, string Text, string Qualit
+ public sealed record AiPolicyExtractionRequest(int DocumentId, IReadOnlyList<AiExtractionPage> Pages);
+ 
+ // Confidence is an optional provider-assigned indicator, never a verified probability.
++public sealed record AiAlternative<T>(T Value, IReadOnlyList<AiSourceReference> Sources);
++
+ public sealed record AiField<T>(
+     T? Value,
+     AiValueStatus Status,
+     decimal? Confidence = null,
+     IReadOnlyList<AiSourceReference>? Sources = null,
+-    IReadOnlyList<T>? Alternatives = null);
++    IReadOnlyList<AiAlternative<T>>? Alternatives = null);
+ 
+ public sealed record AiBenefit(
+     AiBenefitType Type,
+@@ -25,7 +28,9 @@ public sealed record AiBenefit(
+     AiField<decimal?> Amount,
+     AiField<int?> PolicyYear,
+     AiField<string> Description,
+-    string CurrencyCode = "INR");
++    AiField<string>? Currency = null,
++    AiEligibilityType Eligibility = AiEligibilityType.Unspecified,
++    AiField<string>? EligibilityConditions = null);
+ 
+ // A surrender value is intentionally not assumed to be a guaranteed value.
+ public sealed record AiSurrenderValue(
+@@ -33,7 +38,9 @@ public sealed record AiSurrenderValue(
+     AiField<decimal?> Amount,
+     AiGuaranteeType Guarantee,
+     AiField<string> Conditions,
+-    string CurrencyCode = "INR");
++    AiField<string>? Currency = null,
++    AiEligibilityType Eligibility = AiEligibilityType.Unspecified,
++    AiField<decimal?>? SurrenderFactorPercent = null);
+ 
+ public sealed record AiPolicyClause(
+     string Category,
+@@ -55,4 +62,12 @@ public sealed record AiPolicyExtractionResult(
+     IReadOnlyList<AiBenefit> Benefits,
+     IReadOnlyList<AiSurrenderValue> SurrenderValues,
+     IReadOnlyList<AiPolicyClause> Clauses,
+-    IReadOnlyList<AiExtractionIssue> Issues);
++    IReadOnlyList<AiExtractionIssue> Issues,
++    AiField<string>? ProductName = null,
++    AiField<DateOnly?>? CommencementDate = null,
++    AiField<DateOnly?>? MaturityDate = null,
++    AiField<decimal?>? PremiumAmount = null,
++    AiField<string>? PremiumFrequency = null,
++    AiField<int?>? PremiumPaymentTermYears = null,
++    AiField<decimal?>? SumAssured = null,
++    AiField<string>? Currency = null);
+diff --git a/InsuranceAnalyzer.Infrastructure/Ai/AiServiceRegistration.cs b/InsuranceAnalyzer.Infrastructure/Ai/AiServiceRegistration.cs
+new file mode 100644
+index 0000000..87fe6cb
+--- /dev/null
++++ b/InsuranceAnalyzer.Infrastructure/Ai/AiServiceRegistration.cs
+@@ -0,0 +1,38 @@
++using InsuranceAnalyzer.Application.Ai;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Options;
++using OpenAI;
++
++namespace InsuranceAnalyzer.Infrastructure.Ai;
++
++public static class AiServiceRegistration
++{
++    public static IServiceCollection AddPolicyAiExtraction(
++        this IServiceCollection services, IConfiguration configuration)
++    {
++        services.AddOptions<AiExtractionOptions>()
++            .Bind(configuration.GetSection(AiExtractionOptions.SectionName))
++            .Validate(o => !o.Enabled || o.Provider is "Mock" or "OpenAI",
++                "Enabled AI extraction requires a supported provider.")
++            .Validate(o => !o.Enabled || o.Provider != "OpenAI" ||
++                (o.OpenAI is not null && !string.IsNullOrWhiteSpace(o.OpenAI.ApiKey) &&
++                 !string.IsNullOrWhiteSpace(o.OpenAI.Model)),
++                "Enabled OpenAI extraction requires an API key and model.")
++            .ValidateOnStart();
++
++        services.AddScoped<IAiPolicyExtractionProvider>(sp =>
++        {
++            var options = sp.GetRequiredService<IOptions<AiExtractionOptions>>().Value;
++            if (!options.Enabled) return new DisabledAiPolicyExtractionProvider();
++            return options.Provider switch
++            {
++                "Mock" => new MockAiPolicyExtractionProvider(),
++                "OpenAI" => new OpenAiPolicyExtractionProvider(
++                    new OpenAIClient(options.OpenAI.ApiKey!), options.OpenAI.Model!),
++                _ => throw new InvalidOperationException("Unsupported AI provider.")
++            };
++        });
++        return services;
++    }
++}
+diff --git a/InsuranceAnalyzer.Infrastructure/Ai/DisabledAiPolicyExtractionProvider.cs b/InsuranceAnalyzer.Infrastructure/Ai/DisabledAiPolicyExtractionProvider.cs
+new file mode 100644
+index 0000000..c0fab51
+--- /dev/null
++++ b/InsuranceAnalyzer.Infrastructure/Ai/DisabledAiPolicyExtractionProvider.cs
+@@ -0,0 +1,13 @@
++using InsuranceAnalyzer.Application.Ai;
++
++namespace InsuranceAnalyzer.Infrastructure.Ai;
++
++public sealed class DisabledAiPolicyExtractionProvider : IAiPolicyExtractionProvider
++{
++    public Task<AiPolicyExtractionResult> ExtractAsync(
++        AiPolicyExtractionRequest request, CancellationToken cancellationToken = default)
++    {
++        cancellationToken.ThrowIfCancellationRequested();
++        throw new InvalidOperationException("AI extraction is disabled.");
++    }
++}
+diff --git a/InsuranceAnalyzer.Infrastructure/Ai/OpenAiPolicyExtractionProvider.cs b/InsuranceAnalyzer.Infrastructure/Ai/OpenAiPolicyExtractionProvider.cs
+new file mode 100644
+index 0000000..2cd1dc5
+--- /dev/null
++++ b/InsuranceAnalyzer.Infrastructure/Ai/OpenAiPolicyExtractionProvider.cs
+@@ -0,0 +1,26 @@
++using InsuranceAnalyzer.Application.Ai;
++using OpenAI;
++using OpenAI.Chat;
++
++namespace InsuranceAnalyzer.Infrastructure.Ai;
++
++// Phase 3B.1: SDK wiring only. No policy data is transmitted until 3B.2.
++public sealed class OpenAiPolicyExtractionProvider : IAiPolicyExtractionProvider
++{
++    private readonly ChatClient _client;
++
++    public OpenAiPolicyExtractionProvider(OpenAIClient client, string model)
++    {
++        ArgumentNullException.ThrowIfNull(client);
++        ArgumentException.ThrowIfNullOrWhiteSpace(model);
++        _client = client.GetChatClient(model);
++    }
++
++    public Task<AiPolicyExtractionResult> ExtractAsync(
++        AiPolicyExtractionRequest request, CancellationToken cancellationToken = default)
++    {
++        cancellationToken.ThrowIfCancellationRequested();
++        AiExtractionContractValidator.ValidateRequest(request);
++        throw new NotSupportedException("OpenAI extraction requires the Phase 3B.2 prompt and schema.");
++    }
++}
+diff --git a/InsuranceAnalyzer.Infrastructure/InsuranceAnalyzer.Infrastructure.csproj b/InsuranceAnalyzer.Infrastructure/InsuranceAnalyzer.Infrastructure.csproj
+index 8df3458..84b9c67 100644
+--- a/InsuranceAnalyzer.Infrastructure/InsuranceAnalyzer.Infrastructure.csproj
++++ b/InsuranceAnalyzer.Infrastructure/InsuranceAnalyzer.Infrastructure.csproj
+@@ -19,6 +19,7 @@
+ 
+ 		<PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.15" />
+ 		<PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
++		<PackageReference Include="OpenAI" Version="2.9.0" />
+ 		<PackageReference Include="PaddleOcrNet" Version="2.4.1" />
+ 		<PackageReference Include="PdfPig" Version="0.1.16" />
+ 	</ItemGroup>
+diff --git a/InsuranceAnalyzer.Tests/Ai/AiExtractionContractValidatorTests.cs b/InsuranceAnalyzer.Tests/Ai/AiExtractionContractValidatorTests.cs
+index aa4302c..8ad515b 100644
+--- a/InsuranceAnalyzer.Tests/Ai/AiExtractionContractValidatorTests.cs
++++ b/InsuranceAnalyzer.Tests/Ai/AiExtractionContractValidatorTests.cs
+@@ -39,7 +39,7 @@ public sealed class AiExtractionContractValidatorTests
+     public void ConflictingFieldNeedsCompetingValues()
+     {
+         var field = new AiField<string>(null, AiValueStatus.Conflicting, null,
+-            Alternatives: new[] { "A" });
++            Alternatives: new[] { new AiAlternative<string>("A", new[] { new AiSourceReference(1, "page one") }) });
+         Assert.Contains(AiExtractionContractValidator.ValidateResult(Request(), Result(field)),
+             x => x.Contains("at least two alternatives"));
+     }
+@@ -49,7 +49,7 @@ public sealed class AiExtractionContractValidatorTests
+     {
+         var field = new AiField<string>(null, AiValueStatus.Conflicting, null,
+             new[] { new AiSourceReference(1), new AiSourceReference(2) },
+-            new[] { "ABC", "XYZ" });
++            new[] { new AiAlternative<string>("ABC", new[] { new AiSourceReference(1, "page one") }), new AiAlternative<string>("XYZ", new[] { new AiSourceReference(2, "page two") }) });
+         Assert.Empty(AiExtractionContractValidator.ValidateResult(Request(), Result(field)));
+     }
+ 
+@@ -79,4 +79,28 @@ public sealed class AiExtractionContractValidatorTests
+         Assert.Contains(AiExtractionContractValidator.ValidateResult(Request(), Result(field)),
+             x => x.Contains("missing fields"));
+     }
++    [Fact]
++    public void ExtractedFieldRequiresEvidence()
++    {
++        var field = new AiField<string>("ABC", AiValueStatus.Extracted);
++        Assert.Contains(AiExtractionContractValidator.ValidateResult(Request(), Result(field)),
++            x => x.Contains("require source evidence"));
++    }
++
++    [Fact]
++    public void FabricatedExcerptIsRejected()
++    {
++        var field = new AiField<string>("ABC", AiValueStatus.Extracted,
++            Sources: new[] { new AiSourceReference(1, "ABC") });
++        Assert.Contains(AiExtractionContractValidator.ValidateResult(Request(), Result(field)),
++            x => x.Contains("does not occur"));
++    }
++
++    [Fact]
++    public void WhitespaceNormalizedExcerptIsAccepted()
++    {
++        var field = new AiField<string>("one", AiValueStatus.Extracted,
++            Sources: new[] { new AiSourceReference(1, "page  one") });
++        Assert.Empty(AiExtractionContractValidator.ValidateResult(Request(), Result(field)));
++    }
+ }
+diff --git a/InsuranceAnalyzer.Tests/Ai/AiServiceRegistrationTests.cs b/InsuranceAnalyzer.Tests/Ai/AiServiceRegistrationTests.cs
+new file mode 100644
+index 0000000..3d9329f
+--- /dev/null
++++ b/InsuranceAnalyzer.Tests/Ai/AiServiceRegistrationTests.cs
+@@ -0,0 +1,59 @@
++using InsuranceAnalyzer.Application.Ai;
++using InsuranceAnalyzer.Infrastructure.Ai;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Options;
++
++namespace InsuranceAnalyzer.Tests.Ai;
++
++public sealed class AiServiceRegistrationTests
++{
++    private static ServiceProvider Services(bool enabled, string provider, string? key = null, string? model = null)
++    {
++        var config = new ConfigurationBuilder().AddInMemoryCollection(
++            new Dictionary<string, string?>
++            {
++                ["AiExtraction:Enabled"] = enabled.ToString(),
++                ["AiExtraction:Provider"] = provider,
++                ["AiExtraction:OpenAI:ApiKey"] = key,
++                ["AiExtraction:OpenAI:Model"] = model
++            }).Build();
++        return new ServiceCollection().AddPolicyAiExtraction(config).BuildServiceProvider();
++    }
++
++    [Fact]
++    public void DisabledDoesNotRequireCredentials()
++    {
++        using var services = Services(false, "OpenAI");
++        using var scope = services.CreateScope();
++        Assert.IsType<DisabledAiPolicyExtractionProvider>(scope.ServiceProvider.GetRequiredService<IAiPolicyExtractionProvider>());
++    }
++
++    [Fact]
++    public void MockDoesNotRequireCredentials()
++    {
++        using var services = Services(true, "Mock");
++        using var scope = services.CreateScope();
++        Assert.IsType<MockAiPolicyExtractionProvider>(scope.ServiceProvider.GetRequiredService<IAiPolicyExtractionProvider>());
++    }
++
++    [Theory]
++    [InlineData("Unknown", "test-key", "test-model")]
++    [InlineData("OpenAI", null, "test-model")]
++    [InlineData("OpenAI", "test-key", null)]
++    public void InvalidEnabledConfigurationFails(string provider, string? key, string? model)
++    {
++        using var services = Services(true, provider, key, model);
++        Assert.Throws<OptionsValidationException>(() => services.GetRequiredService<IOptions<AiExtractionOptions>>().Value);
++    }
++
++    [Fact]
++    public async Task OpenAiProviderIsWiredButCannotTransmitPolicyDataYet()
++    {
++        using var services = Services(true, "OpenAI", "test-key", "test-model");
++        using var scope = services.CreateScope();
++        var provider = Assert.IsType<OpenAiPolicyExtractionProvider>(scope.ServiceProvider.GetRequiredService<IAiPolicyExtractionProvider>());
++        await Assert.ThrowsAsync<NotSupportedException>(async () => await provider.ExtractAsync(
++            new AiPolicyExtractionRequest(1, new[] { new AiExtractionPage(1, "text", "Good", "PdfPig") })));
++    }
++}
+diff --git a/InsuranceAnalyzer.Web/Program.cs b/InsuranceAnalyzer.Web/Program.cs
+index af3a630..5dbfd38 100644
+--- a/InsuranceAnalyzer.Web/Program.cs
++++ b/InsuranceAnalyzer.Web/Program.cs
+@@ -6,7 +6,6 @@ using InsuranceAnalyzer.Application.Documents;
+ using InsuranceAnalyzer.Infrastructure.Documents;
+ using InsuranceAnalyzer.Application.Documents.Extraction;
+ using InsuranceAnalyzer.Infrastructure.Documents.Extraction;
+-using InsuranceAnalyzer.Application.Ai;
+ using InsuranceAnalyzer.Infrastructure.Ai;
+ 
+ var builder = WebApplication.CreateBuilder(args);
+@@ -32,11 +31,8 @@ builder.Services.Configure<DocumentQualityValidationOptions>(
+     builder.Configuration.GetSection(DocumentQualityValidationOptions.SectionName));
+ builder.Services.AddScoped<IDocumentExtractionQualityValidator, DocumentExtractionQualityValidator>();
+ 
+-// Phase 3A only: provider registration is available for isolated testing.
+-// Nothing invokes this provider from the document upload pipeline.
+-builder.Services.Configure<AiExtractionOptions>(
+-    builder.Configuration.GetSection(AiExtractionOptions.SectionName));
+-builder.Services.AddScoped<IAiPolicyExtractionProvider, MockAiPolicyExtractionProvider>();
++// Phase 3B.1: opt-in provider selection; no document workflow invokes AI.
++builder.Services.AddPolicyAiExtraction(builder.Configuration);
+ 
+ var app = builder.Build();
+ 
+diff --git a/PHASE-3B.1.md b/PHASE-3B.1.md
+new file mode 100644
+index 0000000..2b94b76
+--- /dev/null
++++ b/PHASE-3B.1.md
+@@ -0,0 +1,29 @@
++# Phase 3B.1 — AI foundation
++
++Baseline: master d2891b8. No database migration, UI, OCR or upload pipeline modifications.
++
++- Evidence excerpts are required for extracted values and checked against whitespace-normalized page text. Missing/unusable pages cannot substantiate an extracted value. Excerpt matching does not establish that a financial interpretation is correct.
++- Conflicting alternatives carry their own evidence; guarantees and eligibility are independent; currency is never inferred as INR. Additional optional policy fields and surrender factors are available; survival and bonus are represented by benefit types.
++- Official OpenAI .NET SDK is pinned to 2.9.0. Provider selection is explicit and disabled by default. OpenAI client creation is local; extraction intentionally refuses to execute until Phase 3B.2.
++- Configuration validation occurs at startup with AI enabled. No credentials are required when disabled or using Mock.
++
++## Local validation (PowerShell, solution root)
++
++    dotnet restore
++    dotnet build --no-restore
++    dotnet test --no-build
++
++To test configuration locally, using existing Web user secrets:
++
++    dotnet user-secrets set "AiExtraction:OpenAI:ApiKey" "<your-api-key>" --project InsuranceAnalyzer.Web
++    dotnet user-secrets set "AiExtraction:OpenAI:Model" "<your-model>" --project InsuranceAnalyzer.Web
++    dotnet user-secrets set "AiExtraction:Provider" "OpenAI" --project InsuranceAnalyzer.Web
++    dotnet user-secrets set "AiExtraction:Enabled" "true" --project InsuranceAnalyzer.Web
++
++Do not commit keys or send real policy data. Restore disabled default after configuration checks:
++
++    dotnet user-secrets set "AiExtraction:Enabled" "false" --project InsuranceAnalyzer.Web
++
++The existing UI should behave identically in both configurations. Real requests, prompt/schema construction and semantic evidence interpretation belong to later subphases.
++
++Build and test execution is pending on a .NET 10 SDK environment.

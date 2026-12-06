@@ -2,7 +2,8 @@ namespace InsuranceAnalyzer.Application.Ai;
 
 public enum AiExtractionStatus { Completed, NeedsReview, NoFindings, Failed }
 public enum AiValueStatus { Extracted, Missing, Ambiguous, Conflicting }
-public enum AiGuaranteeType { Guaranteed, NonGuaranteed, Conditional, Unspecified }
+public enum AiGuaranteeType { Guaranteed, NonGuaranteed, Unspecified }
+public enum AiEligibilityType { Unspecified, Unconditional, Conditional }
 public enum AiBenefitType { Surrender, GuaranteedSurrender, SpecialSurrender, Maturity, Survival, Bonus, Rider, Other }
 public enum AiIssueSeverity { Information, Warning, Error }
 
@@ -12,12 +13,14 @@ public sealed record AiExtractionPage(int PageNumber, string Text, string Qualit
 public sealed record AiPolicyExtractionRequest(int DocumentId, IReadOnlyList<AiExtractionPage> Pages);
 
 // Confidence is an optional provider-assigned indicator, never a verified probability.
+public sealed record AiAlternative<T>(T Value, IReadOnlyList<AiSourceReference> Sources);
+
 public sealed record AiField<T>(
     T? Value,
     AiValueStatus Status,
     decimal? Confidence = null,
     IReadOnlyList<AiSourceReference>? Sources = null,
-    IReadOnlyList<T>? Alternatives = null);
+    IReadOnlyList<AiAlternative<T>>? Alternatives = null);
 
 public sealed record AiBenefit(
     AiBenefitType Type,
@@ -25,7 +28,9 @@ public sealed record AiBenefit(
     AiField<decimal?> Amount,
     AiField<int?> PolicyYear,
     AiField<string> Description,
-    string CurrencyCode = "INR");
+    AiField<string>? Currency = null,
+    AiEligibilityType Eligibility = AiEligibilityType.Unspecified,
+    AiField<string>? EligibilityConditions = null);
 
 // A surrender value is intentionally not assumed to be a guaranteed value.
 public sealed record AiSurrenderValue(
@@ -33,7 +38,9 @@ public sealed record AiSurrenderValue(
     AiField<decimal?> Amount,
     AiGuaranteeType Guarantee,
     AiField<string> Conditions,
-    string CurrencyCode = "INR");
+    AiField<string>? Currency = null,
+    AiEligibilityType Eligibility = AiEligibilityType.Unspecified,
+    AiField<decimal?>? SurrenderFactorPercent = null);
 
 public sealed record AiPolicyClause(
     string Category,
@@ -55,4 +62,12 @@ public sealed record AiPolicyExtractionResult(
     IReadOnlyList<AiBenefit> Benefits,
     IReadOnlyList<AiSurrenderValue> SurrenderValues,
     IReadOnlyList<AiPolicyClause> Clauses,
-    IReadOnlyList<AiExtractionIssue> Issues);
+    IReadOnlyList<AiExtractionIssue> Issues,
+    AiField<string>? ProductName = null,
+    AiField<DateOnly?>? CommencementDate = null,
+    AiField<DateOnly?>? MaturityDate = null,
+    AiField<decimal?>? PremiumAmount = null,
+    AiField<string>? PremiumFrequency = null,
+    AiField<int?>? PremiumPaymentTermYears = null,
+    AiField<decimal?>? SumAssured = null,
+    AiField<string>? Currency = null);

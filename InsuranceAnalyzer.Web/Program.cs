@@ -6,7 +6,6 @@ using InsuranceAnalyzer.Application.Documents;
 using InsuranceAnalyzer.Infrastructure.Documents;
 using InsuranceAnalyzer.Application.Documents.Extraction;
 using InsuranceAnalyzer.Infrastructure.Documents.Extraction;
-using InsuranceAnalyzer.Application.Ai;
 using InsuranceAnalyzer.Infrastructure.Ai;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -32,11 +31,8 @@ builder.Services.Configure<DocumentQualityValidationOptions>(
     builder.Configuration.GetSection(DocumentQualityValidationOptions.SectionName));
 builder.Services.AddScoped<IDocumentExtractionQualityValidator, DocumentExtractionQualityValidator>();
 
-// Phase 3A only: provider registration is available for isolated testing.
-// Nothing invokes this provider from the document upload pipeline.
-builder.Services.Configure<AiExtractionOptions>(
-    builder.Configuration.GetSection(AiExtractionOptions.SectionName));
-builder.Services.AddScoped<IAiPolicyExtractionProvider, MockAiPolicyExtractionProvider>();
+// Phase 3B.1: opt-in provider selection; no document workflow invokes AI.
+builder.Services.AddPolicyAiExtraction(builder.Configuration);
 
 var app = builder.Build();
 

@@ -39,7 +39,7 @@ public sealed class AiExtractionContractValidatorTests
     public void ConflictingFieldNeedsCompetingValues()
     {
         var field = new AiField<string>(null, AiValueStatus.Conflicting, null,
-            Alternatives: new[] { "A" });
+            Alternatives: new[] { new AiAlternative<string>("A", new[] { new AiSourceReference(1, "page one") }) });
         Assert.Contains(AiExtractionContractValidator.ValidateResult(Request(), Result(field)),
             x => x.Contains("at least two alternatives"));
     }
@@ -49,7 +49,7 @@ public sealed class AiExtractionContractValidatorTests
     {
         var field = new AiField<string>(null, AiValueStatus.Conflicting, null,
             new[] { new AiSourceReference(1), new AiSourceReference(2) },
-            new[] { "ABC", "XYZ" });
+            new[] { new AiAlternative<string>("ABC", new[] { new AiSourceReference(1, "page one") }), new AiAlternative<string>("XYZ", new[] { new AiSourceReference(2, "page two") }) });
         Assert.Empty(AiExtractionContractValidator.ValidateResult(Request(), Result(field)));
     }
 
@@ -78,5 +78,29 @@ public sealed class AiExtractionContractValidatorTests
         var field = new AiField<string>("ABC", AiValueStatus.Missing);
         Assert.Contains(AiExtractionContractValidator.ValidateResult(Request(), Result(field)),
             x => x.Contains("missing fields"));
+    }
+    [Fact]
+    public void ExtractedFieldRequiresEvidence()
+    {
+        var field = new AiField<string>("ABC", AiValueStatus.Extracted);
+        Assert.Contains(AiExtractionContractValidator.ValidateResult(Request(), Result(field)),
+            x => x.Contains("require source evidence"));
+    }
+
+    [Fact]
+    public void FabricatedExcerptIsRejected()
+    {
+        var field = new AiField<string>("ABC", AiValueStatus.Extracted,
+            Sources: new[] { new AiSourceReference(1, "ABC") });
+        Assert.Contains(AiExtractionContractValidator.ValidateResult(Request(), Result(field)),
+            x => x.Contains("does not occur"));
+    }
+
+    [Fact]
+    public void WhitespaceNormalizedExcerptIsAccepted()
+    {
+        var field = new AiField<string>("one", AiValueStatus.Extracted,
+            Sources: new[] { new AiSourceReference(1, "page  one") });
+        Assert.Empty(AiExtractionContractValidator.ValidateResult(Request(), Result(field)));
     }
 }
