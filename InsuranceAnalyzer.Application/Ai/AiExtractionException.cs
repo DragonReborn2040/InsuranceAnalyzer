@@ -3,7 +3,7 @@ namespace InsuranceAnalyzer.Application.Ai;
 // Only fixed messages and safe numeric status codes cross the provider boundary.
 public enum AiFailureKind
 {
-    RequestLimit, Timeout, Authentication, RateLimited, ServiceUnavailable,
+    AuthorizationRequired, BudgetExceeded, RequestLimit, Timeout, Authentication, RateLimited, ServiceUnavailable,
     Network, RequestRejected, Refused, Truncated, InvalidResponse, ContractViolation
 }
 
@@ -15,6 +15,8 @@ public sealed class AiExtractionException(AiFailureKind kind, int? httpStatus = 
 
     private static string MessageFor(AiFailureKind kind) => kind switch
     {
+        AiFailureKind.AuthorizationRequired => "External AI authorization is required.",
+        AiFailureKind.BudgetExceeded => "AI request exceeds the configured estimated cost budget.",
         AiFailureKind.RequestLimit => "AI extraction request exceeds configured limits.",
         AiFailureKind.Timeout => "AI extraction timed out.",
         AiFailureKind.Authentication => "AI service authentication or authorization failed.",

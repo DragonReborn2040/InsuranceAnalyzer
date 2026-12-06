@@ -16,7 +16,12 @@ public sealed class AiServiceRegistrationTests
                 ["AiExtraction:Enabled"] = enabled.ToString(),
                 ["AiExtraction:Provider"] = provider,
                 ["AiExtraction:OpenAI:ApiKey"] = key,
-                ["AiExtraction:OpenAI:Model"] = model
+                ["AiExtraction:OpenAI:Model"] = model,
+                ["AiExtraction:OpenAI:AllowExternalAi"] = "true",
+                ["AiExtraction:OpenAI:MaxRequestCostUsd"] = "1",
+                ["AiExtraction:OpenAI:Pricing:InputUsdPerMillion"] = "1",
+                ["AiExtraction:OpenAI:Pricing:CachedInputUsdPerMillion"] = "0.5",
+                ["AiExtraction:OpenAI:Pricing:OutputUsdPerMillion"] = "2"
             }).Build();
         return new ServiceCollection().AddPolicyAiExtraction(config).BuildServiceProvider();
     }

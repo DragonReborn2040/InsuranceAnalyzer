@@ -36,16 +36,29 @@ public sealed class OpenAiPolicyExtractionProvider(IOpenAiPolicyTransport transp
             if (rawBytes > limits.MaxPageDataBytes)
                 throw new AiExtractionException(AiFailureKind.RequestLimit);
         }
-        var pageData = PolicyExtractionPrompt.BuildUserContent(request);
+        if (!limits.AllowExternalAi || !request.ExternalAiAuthorized)
+            throw new AiExtractionException(AiFailureKind.AuthorizationRequired);
+        if (!limits.HasValidCostControls())
+            throw new InvalidOperationException("Invalid AI cost controls.");
+        var safeRequest = PolicyPrivacy.Redact(request);
+        var pageData = PolicyExtractionPrompt.BuildUserContent(safeRequest);
         if (Encoding.UTF8.GetByteCount(pageData) > limits.MaxPageDataBytes)
             throw new AiExtractionException(AiFailureKind.RequestLimit);
         var schema = PolicyExtractionSchema.Create();
+        // Conservative byte-based estimate including schema, instructions and framing.
+        var estimatedInput = Encoding.UTF8.GetByteCount(pageData) +
+            Encoding.UTF8.GetByteCount(schema) +
+            Encoding.UTF8.GetByteCount(PolicyExtractionPrompt.Instructions) + 1024;
+        var estimate = limits.Pricing.Calculate(new(estimatedInput, limits.MaxOutputTokens, 0,
+            estimatedInput + limits.MaxOutputTokens)) * (limits.MaxRetries + 1);
+        if (estimate > limits.MaxRequestCostUsd!.Value)
+            throw new AiExtractionException(AiFailureKind.BudgetExceeded);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(limits.TimeoutSeconds));
-        string json;
+        OpenAiTransportResult response;
         try
         {
-            json = await transport.CompleteAsync(PolicyExtractionPrompt.Instructions, pageData,
+            response = await transport.CompleteAsync(PolicyExtractionPrompt.Instructions, pageData,
                 schema, deadline.Token);
             deadline.Token.ThrowIfCancellationRequested();
         }
@@ -89,6 +102,11 @@ public sealed class OpenAiPolicyExtractionProvider(IOpenAiPolicyTransport transp
             throw new AiExtractionException(AiFailureKind.InvalidResponse);
         }
         cancellationToken.ThrowIfCancellationRequested();
+        var json = response.Json;
+        if (response.Usage is { IsValid: false })
+            throw new AiExtractionException(AiFailureKind.InvalidResponse);
+        var diagnostics = new AiUsageDiagnostics(response.Usage, estimate,
+            response.Usage is null ? null : limits.Pricing.Calculate(response.Usage));
         if (string.IsNullOrWhiteSpace(json) || Encoding.UTF8.GetByteCount(json) > limits.MaxResponseBytes)
             throw new AiExtractionException(AiFailureKind.InvalidResponse);
         PolicyExtractionPayload p;
@@ -105,11 +123,20 @@ public sealed class OpenAiPolicyExtractionProvider(IOpenAiPolicyTransport transp
         var result = new AiPolicyExtractionResult(request.DocumentId, "OpenAI", p.Status,
             p.PolicyNumber, p.InsurerName, p.PolicyTermYears, p.Benefits, p.SurrenderValues,
             p.Clauses, p.Issues, p.ProductName, p.CommencementDate, p.MaturityDate,
-            p.PremiumAmount, p.PremiumFrequency, p.PremiumPaymentTermYears, p.SumAssured, p.Currency);
+            p.PremiumAmount, p.PremiumFrequency, p.PremiumPaymentTermYears, p.SumAssured, p.Currency, diagnostics);
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            return AiExtractionContractValidator.ValidateAndNormalize(request, result);
+            var normalized = AiExtractionContractValidator.ValidateAndNormalize(safeRequest, result);
+            // Redacted excerpts are not literal source evidence. Do not publish them.
+            if (JsonSerializer.Serialize(p, JsonOptions).Contains("[REDACTED]", StringComparison.OrdinalIgnoreCase))
+                throw new AiExtractionException(AiFailureKind.ContractViolation);
+            // Also verify remaining excerpts against original pages.
+            normalized = AiExtractionContractValidator.ValidateAndNormalize(request, normalized);
+            return safeRequest.Pages.Zip(request.Pages).Any(pair => pair.First.Text != pair.Second.Text &&
+                pair.Second.QualityStatus != "Missing") && normalized.Status == AiExtractionStatus.Completed
+                ? normalized with { Status = AiExtractionStatus.NeedsReview }
+                : normalized;
         }
         catch (InvalidOperationException)
         {

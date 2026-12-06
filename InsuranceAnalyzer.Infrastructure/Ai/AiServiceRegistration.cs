@@ -24,6 +24,9 @@ public static class AiServiceRegistration
             .Validate(o => !o.Enabled || o.Provider != "OpenAI" ||
                 (o.OpenAI is not null && o.OpenAI.HasValidLimits()),
                 "OpenAI extraction limits are out of range.")
+             .Validate(o => !o.Enabled || o.Provider != "OpenAI" ||
+                (o.OpenAI is not null && o.OpenAI.AllowExternalAi && o.OpenAI.HasValidCostControls()),
+                "OpenAI requires external authorization, model pricing and a request budget.")
             .ValidateOnStart();
 
         services.AddSingleton<IOpenAiPolicyTransport>(sp =>

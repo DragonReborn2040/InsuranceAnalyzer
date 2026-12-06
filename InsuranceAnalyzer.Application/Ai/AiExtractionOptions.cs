@@ -13,6 +13,12 @@ public sealed class OpenAiOptions
     // Populate locally using User Secrets. Never commit a real API key.
     public string? ApiKey { get; set; }
     public string? Model { get; set; }
+    public bool AllowExternalAi { get; set; }
+    public decimal? MaxRequestCostUsd { get; set; }
+    public AiModelPricing Pricing { get; set; } = new();
+    public bool HasValidCostControls() => MaxRequestCostUsd is > 0 and <= 1000000 &&
+        Pricing is not null && Pricing.IsValid;
+
     public int MaxRetries { get; set; } = 2;
     public int TimeoutSeconds { get; set; } = 120;
     public int MaxPages { get; set; } = 100;

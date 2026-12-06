@@ -5,12 +5,13 @@ namespace InsuranceAnalyzer.Infrastructure.Ai;
 
 public sealed class OpenAiPolicyTransport(ChatClient client, int maxOutputTokens = 16_000) : IOpenAiPolicyTransport
 {
-    public async Task<string> CompleteAsync(string instructions, string pageData,
+    public async Task<OpenAiTransportResult> CompleteAsync(string instructions, string pageData,
         string schema, CancellationToken cancellationToken)
     {
         ChatMessage[] messages = [new SystemChatMessage(instructions), new UserChatMessage(pageData)];
         var options = new ChatCompletionOptions
         {
+            StoredOutputEnabled = false,
             MaxOutputTokenCount = maxOutputTokens,
             ResponseFormat = ChatResponseFormat.CreateJsonSchemaFormat(
                 PolicyExtractionPrompt.Version, BinaryData.FromString(schema), jsonSchemaIsStrict: true)
@@ -24,6 +25,9 @@ public sealed class OpenAiPolicyTransport(ChatClient client, int maxOutputTokens
             completion.Content.Count != 1 ||
             string.IsNullOrWhiteSpace(completion.Content[0].Text))
             throw new AiExtractionException(AiFailureKind.InvalidResponse);
-        return completion.Content[0].Text;
+        var usage = completion.Usage;
+        return new OpenAiTransportResult(completion.Content[0].Text, usage is null ? null :
+            new AiTokenUsage(usage.InputTokenCount, usage.OutputTokenCount,
+                usage.InputTokenDetails?.CachedTokenCount, usage.TotalTokenCount));
     }
 }

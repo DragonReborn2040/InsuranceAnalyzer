@@ -6,17 +6,24 @@ namespace InsuranceAnalyzer.Tests.Ai;
 
 public sealed class OpenAiResilienceTests
 {
+    private static OpenAiOptions Authorized(Action<OpenAiOptions>? configure = null)
+    {
+        var options = TestAiOptions.Authorized();
+        configure?.Invoke(options);
+        return options;
+    }
+
     private static AiPolicyExtractionRequest Request() =>
-        new(1, [new(1, "Policy ABC", "Good", "PdfPig")]);
+        new(1, [new(1, "Policy ABC", "Good", "PdfPig")], true);
 
     private sealed class Transport(Func<CancellationToken, Task<string>> complete) : IOpenAiPolicyTransport
     {
         public int Calls { get; private set; }
-        public Task<string> CompleteAsync(string instructions, string pageData, string schema,
+        public async Task<OpenAiTransportResult> CompleteAsync(string instructions, string pageData, string schema,
             CancellationToken cancellationToken)
         {
             Calls++;
-            return complete(cancellationToken);
+            return new(await complete(cancellationToken));
         }
     }
 
@@ -40,7 +47,7 @@ public sealed class OpenAiResilienceTests
     {
         var transport = new Transport(_ => throw new ServiceError(status));
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport).ExtractAsync(Request()));
+            new OpenAiPolicyExtractionProvider(transport, Authorized()).ExtractAsync(Request()));
         Assert.Equal(kind, ex.Kind);
         Assert.Equal(status == 0 ? (int?)null : status, ex.HttpStatus);
         Assert.Null(ex.InnerException);
@@ -55,7 +62,7 @@ public sealed class OpenAiResilienceTests
         var transport = new Transport(_ => Task.FromResult("{}"));
         var request = Request() with { Pages = [new(1, "one", "Good", "PdfPig"), new(2, "two", "Good", "PdfPig")] };
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, new() { MaxPages = 1 }).ExtractAsync(request));
+            new OpenAiPolicyExtractionProvider(transport, Authorized(o => o.MaxPages = 1)).ExtractAsync(request));
         Assert.Equal(AiFailureKind.RequestLimit, ex.Kind);
         Assert.Equal(0, transport.Calls);
     }
@@ -65,7 +72,7 @@ public sealed class OpenAiResilienceTests
     {
         var transport = new Transport(_ => Task.FromResult("{}"));
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, new() { MaxPageDataBytes = 20 }).ExtractAsync(Request()));
+            new OpenAiPolicyExtractionProvider(transport, Authorized(o => o.MaxPageDataBytes = 20)).ExtractAsync(Request()));
         Assert.Equal(AiFailureKind.RequestLimit, ex.Kind);
         Assert.Equal(0, transport.Calls);
     }
@@ -75,7 +82,7 @@ public sealed class OpenAiResilienceTests
     {
         var transport = new Transport(_ => Task.FromResult(new string('x', 101)));
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, new() { MaxResponseBytes = 100 }).ExtractAsync(Request()));
+            new OpenAiPolicyExtractionProvider(transport, Authorized(o => o.MaxResponseBytes = 100)).ExtractAsync(Request()));
         Assert.Equal(AiFailureKind.InvalidResponse, ex.Kind);
     }
 
@@ -86,7 +93,7 @@ public sealed class OpenAiResilienceTests
     {
         var transport = new Transport(_ => Task.FromResult(response));
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport).ExtractAsync(Request()));
+            new OpenAiPolicyExtractionProvider(transport, Authorized()).ExtractAsync(Request()));
         Assert.Equal(AiFailureKind.InvalidResponse, ex.Kind);
         Assert.Null(ex.InnerException);
     }
@@ -100,7 +107,7 @@ public sealed class OpenAiResilienceTests
             return "{}";
         });
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, new() { TimeoutSeconds = 1 }).ExtractAsync(Request()));
+            new OpenAiPolicyExtractionProvider(transport, Authorized(o => o.TimeoutSeconds = 1)).ExtractAsync(Request()));
         Assert.Equal(AiFailureKind.Timeout, ex.Kind);
     }
 
@@ -115,7 +122,7 @@ public sealed class OpenAiResilienceTests
             return Task.FromResult("{}");
         });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            new OpenAiPolicyExtractionProvider(transport).ExtractAsync(Request(), cts.Token));
+            new OpenAiPolicyExtractionProvider(transport, Authorized()).ExtractAsync(Request(), cts.Token));
     }
 
     [Theory]
@@ -125,7 +132,7 @@ public sealed class OpenAiResilienceTests
     {
         var transport = new Transport(_ => throw new AiExtractionException(kind));
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport).ExtractAsync(Request()));
+            new OpenAiPolicyExtractionProvider(transport, Authorized()).ExtractAsync(Request()));
         Assert.Equal(kind, ex.Kind);
         Assert.Equal(1, transport.Calls);
     }
