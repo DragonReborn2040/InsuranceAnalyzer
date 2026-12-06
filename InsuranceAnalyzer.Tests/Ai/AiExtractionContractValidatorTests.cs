@@ -103,4 +103,99 @@ public sealed class AiExtractionContractValidatorTests
             Sources: new[] { new AiSourceReference(1, "page  one") });
         Assert.Empty(AiExtractionContractValidator.ValidateResult(Request(), Result(field)));
     }
+
+    private static AiField<T> Found<T>(T value) =>
+        new(value, AiValueStatus.Extracted, Sources: [new AiSourceReference(1, "page one")]);
+
+    private static AiPolicyExtractionRequest GoodRequest() =>
+        new(12, [new AiExtractionPage(1, "page one", "Good", "PdfPig")]);
+
+    [Fact]
+    public void AmbiguousCannotSelectValue() =>
+        Assert.NotEmpty(AiExtractionContractValidator.ValidateResult(Request(),
+            Result(new AiField<string>("ABC", AiValueStatus.Ambiguous))));
+
+    [Theory]
+    [InlineData(AiValueStatus.Missing)]
+    [InlineData(AiValueStatus.Extracted)]
+    public void CertainFieldsCannotHaveAlternatives(AiValueStatus status)
+    {
+        var field = new AiField<string>(status == AiValueStatus.Missing ? null : "ABC",
+            status, Sources: status == AiValueStatus.Extracted ? [new(1, "page one")] : [],
+            Alternatives: [new("XYZ", [new(1, "page one")])]);
+        Assert.Contains(AiExtractionContractValidator.ValidateResult(Request(), Result(field)),
+            e => e.Contains("cannot have alternatives"));
+    }
+
+    [Fact]
+    public void MissingCannotHaveSources() =>
+        Assert.NotEmpty(AiExtractionContractValidator.ValidateResult(Request(),
+            Result(Missing<string>() with { Sources = [new(1, "page one")] })));
+
+    [Fact]
+    public void NegativeAmountAndNonpositiveTermAreRejected()
+    {
+        var result = Result() with { PremiumAmount = Found<decimal?>(-1), PolicyTermYears = Found<int?>(0) };
+        var errors = AiExtractionContractValidator.ValidateResult(Request(), result);
+        Assert.Contains(errors, e => e.Contains("negative"));
+        Assert.Contains(errors, e => e.Contains("invalid policy year"));
+    }
+
+    [Fact]
+    public void NegativeAlternativeIsRejected()
+    {
+        var field = new AiField<decimal?>(null, AiValueStatus.Ambiguous,
+            Alternatives: [new(-1m, [new(1, "page one")])]);
+        Assert.NotEmpty(AiExtractionContractValidator.ValidateResult(Request(), Result() with { SumAssured = field }));
+    }
+
+    [Fact]
+    public void ZeroAmountAndPremiumTermAreAllowed() =>
+        Assert.Empty(AiExtractionContractValidator.ValidateResult(Request(),
+            Result() with { PremiumAmount = Found<decimal?>(0), PremiumPaymentTermYears = Found<int?>(0) }));
+
+    [Theory]
+    [InlineData(AiExtractionStatus.NoFindings)]
+    [InlineData(AiExtractionStatus.Failed)]
+    public void TerminalStatusCannotContainFindings(AiExtractionStatus status) =>
+        Assert.NotEmpty(AiExtractionContractValidator.ValidateResult(GoodRequest(),
+            Result(Found("ABC")) with { Status = status }));
+
+    [Fact]
+    public void AmbiguityDowngradesCompleted()
+    {
+        var result = Result(new AiField<string>(null, AiValueStatus.Ambiguous)) with { Status = AiExtractionStatus.Completed };
+        Assert.Equal(AiExtractionStatus.NeedsReview,
+            AiExtractionContractValidator.ValidateAndNormalize(GoodRequest(), result).Status);
+    }
+
+    [Fact]
+    public void ReversedDatesRequireReview()
+    {
+        var result = Result(Found("ABC")) with { Status = AiExtractionStatus.Completed,
+            CommencementDate = Found<DateOnly?>(new DateOnly(2025, 1, 1)),
+            MaturityDate = Found<DateOnly?>(new DateOnly(2024, 1, 1)) };
+        Assert.Equal(AiExtractionStatus.NeedsReview,
+            AiExtractionContractValidator.ValidateAndNormalize(GoodRequest(), result).Status);
+    }
+
+    [Fact]
+    public void ValidCompletedRemainsCompleted() =>
+        Assert.Equal(AiExtractionStatus.Completed,
+            AiExtractionContractValidator.ValidateAndNormalize(GoodRequest(),
+                Result(Found("ABC")) with { Status = AiExtractionStatus.Completed }).Status);
+
+    [Fact]
+    public void InvalidIssueAndBlankFieldAreRejected()
+    {
+        var result = Result(Found(" ")) with { Issues = [new("", "", (AiIssueSeverity)99)] };
+        var errors = AiExtractionContractValidator.ValidateResult(Request(), result);
+        Assert.Contains(errors, e => e.Contains("blank values"));
+        Assert.Contains(errors, e => e.Contains("Invalid issue"));
+    }
+
+    [Fact]
+    public void UnknownQualityIsRejected() =>
+        Assert.Throws<ArgumentException>(() => AiExtractionContractValidator.ValidateRequest(
+            new(12, [new(1, "page one", "Unknown", "PdfPig")])));
 }

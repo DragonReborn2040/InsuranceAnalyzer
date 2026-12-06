@@ -31,14 +31,6 @@ public sealed class OpenAiPolicyExtractionProvider(IOpenAiPolicyTransport transp
             p.PolicyNumber, p.InsurerName, p.PolicyTermYears, p.Benefits, p.SurrenderValues,
             p.Clauses, p.Issues, p.ProductName, p.CommencementDate, p.MaturityDate,
             p.PremiumAmount, p.PremiumFrequency, p.PremiumPaymentTermYears, p.SumAssured, p.Currency);
-        var errors = AiExtractionContractValidator.ValidateResult(request, result);
-        if (errors.Count != 0)
-            throw new InvalidOperationException("OpenAI extraction contract validation failed.");
-        // Conservative: any non-good input page means the extraction needs human review,
-        // even when the model did not cite it.
-        if (result.Status != AiExtractionStatus.Failed &&
-            request.Pages.Any(page => page.QualityStatus != "Good"))
-            result = result with { Status = AiExtractionStatus.NeedsReview };
-        return result;
+        return AiExtractionContractValidator.ValidateAndNormalize(request, result);
     }
 }
