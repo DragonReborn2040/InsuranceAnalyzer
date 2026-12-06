@@ -1,8 +1,9 @@
 using OpenAI.Chat;
+using InsuranceAnalyzer.Application.Ai;
 
 namespace InsuranceAnalyzer.Infrastructure.Ai;
 
-public sealed class OpenAiPolicyTransport(ChatClient client) : IOpenAiPolicyTransport
+public sealed class OpenAiPolicyTransport(ChatClient client, int maxOutputTokens = 16_000) : IOpenAiPolicyTransport
 {
     public async Task<string> CompleteAsync(string instructions, string pageData,
         string schema, CancellationToken cancellationToken)
@@ -10,15 +11,19 @@ public sealed class OpenAiPolicyTransport(ChatClient client) : IOpenAiPolicyTran
         ChatMessage[] messages = [new SystemChatMessage(instructions), new UserChatMessage(pageData)];
         var options = new ChatCompletionOptions
         {
+            MaxOutputTokenCount = maxOutputTokens,
             ResponseFormat = ChatResponseFormat.CreateJsonSchemaFormat(
                 PolicyExtractionPrompt.Version, BinaryData.FromString(schema), jsonSchemaIsStrict: true)
         };
         ChatCompletion completion = await client.CompleteChatAsync(messages, options, cancellationToken);
+        if (!string.IsNullOrWhiteSpace(completion.Refusal) || completion.FinishReason == ChatFinishReason.ContentFilter)
+            throw new AiExtractionException(AiFailureKind.Refused);
+        if (completion.FinishReason == ChatFinishReason.Length)
+            throw new AiExtractionException(AiFailureKind.Truncated);
         if (completion.FinishReason != ChatFinishReason.Stop ||
-            !string.IsNullOrWhiteSpace(completion.Refusal) ||
             completion.Content.Count != 1 ||
             string.IsNullOrWhiteSpace(completion.Content[0].Text))
-            throw new InvalidOperationException("OpenAI did not return a complete extraction.");
+            throw new AiExtractionException(AiFailureKind.InvalidResponse);
         return completion.Content[0].Text;
     }
 }

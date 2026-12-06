@@ -3,6 +3,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using OpenAI;
+using System.ClientModel;
+using System.ClientModel.Primitives;
 
 namespace InsuranceAnalyzer.Infrastructure.Ai;
 
@@ -19,6 +21,9 @@ public static class AiServiceRegistration
                 (o.OpenAI is not null && !string.IsNullOrWhiteSpace(o.OpenAI.ApiKey) &&
                  !string.IsNullOrWhiteSpace(o.OpenAI.Model)),
                 "Enabled OpenAI extraction requires an API key and model.")
+            .Validate(o => !o.Enabled || o.Provider != "OpenAI" ||
+                (o.OpenAI is not null && o.OpenAI.HasValidLimits()),
+                "OpenAI extraction limits are out of range.")
             .ValidateOnStart();
 
         services.AddSingleton<IOpenAiPolicyTransport>(sp =>
@@ -26,8 +31,14 @@ public static class AiServiceRegistration
             var options = sp.GetRequiredService<IOptions<AiExtractionOptions>>().Value;
             if (!options.Enabled || options.Provider != "OpenAI")
                 throw new InvalidOperationException("OpenAI transport is not enabled.");
-            return new OpenAiPolicyTransport(new OpenAIClient(options.OpenAI.ApiKey!)
-                .GetChatClient(options.OpenAI.Model!));
+            var client = new OpenAIClient(new ApiKeyCredential(options.OpenAI.ApiKey!),
+                new OpenAIClientOptions
+                {
+                    RetryPolicy = new ClientRetryPolicy(options.OpenAI.MaxRetries),
+                    NetworkTimeout = TimeSpan.FromSeconds(options.OpenAI.TimeoutSeconds)
+                });
+            return new OpenAiPolicyTransport(client.GetChatClient(options.OpenAI.Model!),
+                options.OpenAI.MaxOutputTokens);
         });
 
         services.AddScoped<IAiPolicyExtractionProvider>(sp =>
@@ -38,7 +49,7 @@ public static class AiServiceRegistration
             {
                 "Mock" => new MockAiPolicyExtractionProvider(),
                 "OpenAI" => new OpenAiPolicyExtractionProvider(
-                    sp.GetRequiredService<IOpenAiPolicyTransport>()),
+                    sp.GetRequiredService<IOpenAiPolicyTransport>(), options.OpenAI),
                 _ => throw new InvalidOperationException("Unsupported AI provider.")
             };
         });

@@ -91,7 +91,7 @@ public sealed class OpenAiPolicyExtractionProviderTests
     {
         var payload = Payload() with { PolicyNumber = Found("ABC", "fabricated text") };
         var provider = new OpenAiPolicyExtractionProvider(new FakeTransport(JsonSerializer.Serialize(payload, Options)));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.ExtractAsync(Request()));
+        Assert.Equal(AiFailureKind.ContractViolation, (await Assert.ThrowsAsync<AiExtractionException>(() => provider.ExtractAsync(Request()))).Kind);
     }
 
     [Theory]
@@ -102,7 +102,7 @@ public sealed class OpenAiPolicyExtractionProviderTests
         var json = JsonSerializer.SerializeToNode(Payload(), Options)!.AsObject();
         json.Remove(property);
         var provider = new OpenAiPolicyExtractionProvider(new FakeTransport(json.ToJsonString()));
-        await Assert.ThrowsAsync<JsonException>(() => provider.ExtractAsync(Request()));
+        Assert.Equal(AiFailureKind.InvalidResponse, (await Assert.ThrowsAsync<AiExtractionException>(() => provider.ExtractAsync(Request()))).Kind);
     }
 
     [Fact]
@@ -111,7 +111,7 @@ public sealed class OpenAiPolicyExtractionProviderTests
         var json = JsonSerializer.SerializeToNode(Payload(), Options)!.AsObject();
         json["documentId"] = 99;
         var provider = new OpenAiPolicyExtractionProvider(new FakeTransport(json.ToJsonString()));
-        await Assert.ThrowsAsync<JsonException>(() => provider.ExtractAsync(Request()));
+        Assert.Equal(AiFailureKind.InvalidResponse, (await Assert.ThrowsAsync<AiExtractionException>(() => provider.ExtractAsync(Request()))).Kind);
     }
 
     [Fact]
@@ -153,6 +153,6 @@ public sealed class OpenAiPolicyExtractionProviderTests
     {
         var payload = Payload() with { PremiumAmount = Found<decimal?>(-1000m, "1000") };
         var provider = new OpenAiPolicyExtractionProvider(new FakeTransport(JsonSerializer.Serialize(payload, Options)));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => provider.ExtractAsync(Request()));
+        Assert.Equal(AiFailureKind.ContractViolation, (await Assert.ThrowsAsync<AiExtractionException>(() => provider.ExtractAsync(Request()))).Kind);
     }
 }
