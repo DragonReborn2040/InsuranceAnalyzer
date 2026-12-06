@@ -29,6 +29,8 @@ public static class AiServiceRegistration
                 "OpenAI requires external authorization, model pricing and a request budget.")
             .ValidateOnStart();
 
+        services.AddScoped<IAiInputPreparationService, AiInputPreparationService>();
+
         services.AddSingleton<IOpenAiPolicyTransport>(sp =>
         {
             var options = sp.GetRequiredService<IOptions<AiExtractionOptions>>().Value;
