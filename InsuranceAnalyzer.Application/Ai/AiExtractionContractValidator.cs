@@ -100,8 +100,12 @@ public static class AiExtractionContractValidator
         }
         void CheckValue(object? value, string name)
         {
-            if (value is string str && string.IsNullOrWhiteSpace(str))
-                errors.Add($"{name}: blank values are invalid.");
+            if (value is string str)
+            {
+                if (string.IsNullOrWhiteSpace(str)) errors.Add($"{name}: blank values are invalid.");
+                if (str.Contains("[REDACTED]", StringComparison.OrdinalIgnoreCase))
+                    errors.Add($"{name}: redaction markers are not extracted evidence.");
+            }
             if (value is Enum enumeration && !Enum.IsDefined(enumeration.GetType(), enumeration))
                 errors.Add($"{name}: undefined enum value.");
             if (value is decimal amount && amount < 0)
@@ -118,6 +122,8 @@ public static class AiExtractionContractValidator
                     errors.Add($"{name}: invalid source page reference.");
                 else if (page.QualityStatus == "Missing" || string.IsNullOrWhiteSpace(page.Text))
                     errors.Add($"{name}: source page has no usable text.");
+                else if (s.Excerpt?.Contains("[REDACTED]", StringComparison.OrdinalIgnoreCase) == true)
+                    errors.Add($"{name}: redaction markers are not source evidence.");
                 else if (!string.IsNullOrWhiteSpace(s.Excerpt) &&
                     !Normalize(page.Text).Contains(Normalize(s.Excerpt), StringComparison.Ordinal))
                     errors.Add($"{name}: source excerpt does not occur on the cited page.");
@@ -185,6 +191,9 @@ public static class AiExtractionContractValidator
             if (!Enum.IsDefined(issue.Severity) || string.IsNullOrWhiteSpace(issue.Code) ||
                 string.IsNullOrWhiteSpace(issue.Message))
                 errors.Add("Invalid issue code, message or severity.");
+            if (issue.Code?.Contains("[REDACTED]", StringComparison.OrdinalIgnoreCase) == true ||
+                issue.Message?.Contains("[REDACTED]", StringComparison.OrdinalIgnoreCase) == true)
+                errors.Add("Redaction markers are not issue evidence.");
             if (issue.Severity is AiIssueSeverity.Warning or AiIssueSeverity.Error) review = true;
             CheckSources(issue.Sources, "Issue");
         }

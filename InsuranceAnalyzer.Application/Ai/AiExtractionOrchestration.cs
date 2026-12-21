@@ -31,7 +31,8 @@ public sealed record AiOrchestrationPreparation(
 public sealed record AiOrchestrationResult(
     AiOrchestrationOutcome Outcome, AiInputEligibility? Eligibility = null,
     AiPolicyExtractionResult? Result = null, AiUsageDiagnostics? Usage = null,
-    AiFailureKind? Failure = null);
+    AiFailureKind? Failure = null,
+    IReadOnlyList<AiQualityReviewFlag>? QualityReviewFlags = null);
 
 public interface IAiExtractionOrchestrator
 {

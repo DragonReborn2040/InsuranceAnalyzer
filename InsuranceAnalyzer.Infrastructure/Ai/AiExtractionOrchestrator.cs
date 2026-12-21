@@ -137,7 +137,8 @@ public sealed class AiExtractionOrchestrator(
             }
             if (normalized.Status == AiExtractionStatus.Failed)
                 return new(AiOrchestrationOutcome.Failed, eligibility, Usage: usage, Failure: AiFailureKind.ProviderReportedFailure);
-            if (eligibility == AiInputEligibility.ReadyWithReview)
+            var qualityFlags = AiExtractionQualityReview.Assess(normalized, cancellationToken);
+            if (eligibility == AiInputEligibility.ReadyWithReview || qualityFlags.Count != 0)
                 normalized = normalized with { Status = AiExtractionStatus.NeedsReview };
             var outcome = normalized.Status switch
             {
@@ -146,7 +147,7 @@ public sealed class AiExtractionOrchestrator(
                 AiExtractionStatus.NoFindings => AiOrchestrationOutcome.NoFindings,
                 _ => AiOrchestrationOutcome.Failed
             };
-            return new(outcome, eligibility, normalized, usage);
+            return new(outcome, eligibility, normalized, usage, QualityReviewFlags: qualityFlags);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (AiExtractionException ex)
