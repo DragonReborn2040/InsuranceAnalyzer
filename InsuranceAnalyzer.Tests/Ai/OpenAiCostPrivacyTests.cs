@@ -40,7 +40,7 @@ public sealed class OpenAiCostPrivacyTests
         options.AllowExternalAi = configured;
         var transport = new Capture();
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, options).ExtractAsync(Request(requested)));
+            new TestAuthorizedProvider(transport, options).ExtractAsync(Request(requested)));
         Assert.Equal(AiFailureKind.AuthorizationRequired, ex.Kind);
         Assert.Equal(0, transport.Calls);
     }
@@ -52,7 +52,7 @@ public sealed class OpenAiCostPrivacyTests
         options.MaxRequestCostUsd = 0.000001m;
         var transport = new Capture();
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, options).ExtractAsync(Request()));
+            new TestAuthorizedProvider(transport, options).ExtractAsync(Request()));
         Assert.Equal(AiFailureKind.BudgetExceeded, ex.Kind);
         Assert.Equal(0, transport.Calls);
     }
@@ -62,7 +62,7 @@ public sealed class OpenAiCostPrivacyTests
     {
         var transport = new Capture();
         await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, TestAiOptions.Authorized()).ExtractAsync(Request()));
+            new TestAuthorizedProvider(transport, TestAiOptions.Authorized()).ExtractAsync(Request()));
         Assert.Equal(1, transport.Calls);
         Assert.DoesNotContain("ABC123", transport.Data!);
         Assert.DoesNotContain("person@example.com", transport.Data!);

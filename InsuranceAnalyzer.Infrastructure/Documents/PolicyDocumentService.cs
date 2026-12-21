@@ -15,7 +15,7 @@ public sealed class PolicyDocumentService(
     HybridPdfTextExtractionService pdfTextExtractor,
     IOptions<DocumentStorageOptions> options,
     ILogger<PolicyDocumentService> logger)
-    : IPolicyDocumentService
+    : IPolicyDocumentService, IPolicyDocumentSnapshotReader
 {
     public async Task<IReadOnlyList<PolicyDocumentDto>> GetAllAsync(
         CancellationToken cancellationToken = default)
@@ -50,6 +50,12 @@ public sealed class PolicyDocumentService(
             await contextFactory.CreateDbContextAsync(
                 cancellationToken);
 
+        return await ReadDocumentAsync(db, id, cancellationToken);
+    }
+
+    private static async Task<PolicyDocumentDto?> ReadDocumentAsync(
+        InsuranceAnalyzerDbContext db, int id, CancellationToken cancellationToken)
+    {
         return await db.PolicyDocuments
             .AsNoTracking()
             .Where(x => x.Id == id)
@@ -354,6 +360,12 @@ public sealed class PolicyDocumentService(
             await contextFactory.CreateDbContextAsync(
                 cancellationToken);
 
+        return await ReadPagesAsync(db, documentId, cancellationToken);
+    }
+
+    private static async Task<IReadOnlyList<PolicyDocumentPageDto>> ReadPagesAsync(
+        InsuranceAnalyzerDbContext db, int documentId, CancellationToken cancellationToken)
+    {
         var pages = await db.PolicyDocumentPages
             .AsNoTracking()
             .Where(x => x.PolicyDocumentId == documentId)
@@ -363,5 +375,20 @@ public sealed class PolicyDocumentService(
         return pages
             .Select(PolicyDocumentPageMapper.ToDto)
             .ToList();
+    }
+
+    public async Task<(PolicyDocumentDto? Document, IReadOnlyList<PolicyDocumentPageDto> Pages)> ReadAiSnapshotAsync(
+        int documentId, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(documentId);
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable, cancellationToken);
+        var document = await ReadDocumentAsync(db, documentId, cancellationToken);
+        IReadOnlyList<PolicyDocumentPageDto> pages = document?.ProcessingStatus is
+            "Completed" or "CompletedHybrid" or "PartiallyCompleted"
+            ? await ReadPagesAsync(db, documentId, cancellationToken) : [];
+        await transaction.CommitAsync(cancellationToken);
+        return (document, pages);
     }
 }

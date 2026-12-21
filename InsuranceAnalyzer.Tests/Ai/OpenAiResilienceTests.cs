@@ -47,7 +47,7 @@ public sealed class OpenAiResilienceTests
     {
         var transport = new Transport(_ => throw new ServiceError(status));
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, Authorized()).ExtractAsync(Request()));
+            new TestAuthorizedProvider(transport, Authorized()).ExtractAsync(Request()));
         Assert.Equal(kind, ex.Kind);
         Assert.Equal(status == 0 ? (int?)null : status, ex.HttpStatus);
         Assert.Null(ex.InnerException);
@@ -62,7 +62,7 @@ public sealed class OpenAiResilienceTests
         var transport = new Transport(_ => Task.FromResult("{}"));
         var request = Request() with { Pages = [new(1, "one", "Good", "PdfPig"), new(2, "two", "Good", "PdfPig")] };
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, Authorized(o => o.MaxPages = 1)).ExtractAsync(request));
+            new TestAuthorizedProvider(transport, Authorized(o => o.MaxPages = 1)).ExtractAsync(request));
         Assert.Equal(AiFailureKind.RequestLimit, ex.Kind);
         Assert.Equal(0, transport.Calls);
     }
@@ -72,7 +72,7 @@ public sealed class OpenAiResilienceTests
     {
         var transport = new Transport(_ => Task.FromResult("{}"));
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, Authorized(o => o.MaxPageDataBytes = 20)).ExtractAsync(Request()));
+            new TestAuthorizedProvider(transport, Authorized(o => o.MaxPageDataBytes = 20)).ExtractAsync(Request()));
         Assert.Equal(AiFailureKind.RequestLimit, ex.Kind);
         Assert.Equal(0, transport.Calls);
     }
@@ -82,7 +82,7 @@ public sealed class OpenAiResilienceTests
     {
         var transport = new Transport(_ => Task.FromResult(new string('x', 101)));
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, Authorized(o => o.MaxResponseBytes = 100)).ExtractAsync(Request()));
+            new TestAuthorizedProvider(transport, Authorized(o => o.MaxResponseBytes = 100)).ExtractAsync(Request()));
         Assert.Equal(AiFailureKind.InvalidResponse, ex.Kind);
     }
 
@@ -93,7 +93,7 @@ public sealed class OpenAiResilienceTests
     {
         var transport = new Transport(_ => Task.FromResult(response));
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, Authorized()).ExtractAsync(Request()));
+            new TestAuthorizedProvider(transport, Authorized()).ExtractAsync(Request()));
         Assert.Equal(AiFailureKind.InvalidResponse, ex.Kind);
         Assert.Null(ex.InnerException);
     }
@@ -107,7 +107,7 @@ public sealed class OpenAiResilienceTests
             return "{}";
         });
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, Authorized(o => o.TimeoutSeconds = 1)).ExtractAsync(Request()));
+            new TestAuthorizedProvider(transport, Authorized(o => o.TimeoutSeconds = 1)).ExtractAsync(Request()));
         Assert.Equal(AiFailureKind.Timeout, ex.Kind);
     }
 
@@ -122,7 +122,7 @@ public sealed class OpenAiResilienceTests
             return Task.FromResult("{}");
         });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, Authorized()).ExtractAsync(Request(), cts.Token));
+            new TestAuthorizedProvider(transport, Authorized()).ExtractAsync(Request(), cts.Token));
     }
 
     [Theory]
@@ -132,7 +132,7 @@ public sealed class OpenAiResilienceTests
     {
         var transport = new Transport(_ => throw new AiExtractionException(kind));
         var ex = await Assert.ThrowsAsync<AiExtractionException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, Authorized()).ExtractAsync(Request()));
+            new TestAuthorizedProvider(transport, Authorized()).ExtractAsync(Request()));
         Assert.Equal(kind, ex.Kind);
         Assert.Equal(1, transport.Calls);
     }

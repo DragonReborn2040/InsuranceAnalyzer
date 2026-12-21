@@ -9,7 +9,8 @@ namespace InsuranceAnalyzer.Infrastructure.Ai;
 public sealed class OpenAiPolicyExtractionProvider(IOpenAiPolicyTransport transport, OpenAiOptions? options = null)
     : IAiPolicyExtractionProvider
 {
-    private readonly OpenAiOptions limits = options ?? new();
+    private readonly OpenAiOptions limits = AiExecutionProviderFactory.Capture(
+        new AiExtractionOptions { OpenAI = options ?? new() }).OpenAI;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -24,33 +25,19 @@ public sealed class OpenAiPolicyExtractionProvider(IOpenAiPolicyTransport transp
     {
         cancellationToken.ThrowIfCancellationRequested();
         AiExtractionContractValidator.ValidateRequest(request);
-        if (!limits.HasValidLimits())
-            throw new InvalidOperationException("Invalid AI extraction limits.");
-        if (request.Pages.Count > limits.MaxPages)
-            throw new AiExtractionException(AiFailureKind.RequestLimit);
-        long rawBytes = 0;
-        foreach (var page in request.Pages)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (page.QualityStatus != "Missing") rawBytes += Encoding.UTF8.GetByteCount(page.Text);
-            if (rawBytes > limits.MaxPageDataBytes)
-                throw new AiExtractionException(AiFailureKind.RequestLimit);
-        }
-        if (!limits.AllowExternalAi || !request.ExternalAiAuthorized)
+        request = request with { Pages = Array.AsReadOnly(request.Pages.ToArray()) };
+        if (!limits.AllowExternalAi || !request.ExternalAiAuthorized ||
+            string.IsNullOrEmpty(request.AuthorizedFingerprint))
             throw new AiExtractionException(AiFailureKind.AuthorizationRequired);
-        if (!limits.HasValidCostControls())
-            throw new InvalidOperationException("Invalid AI cost controls.");
-        var safeRequest = PolicyPrivacy.Redact(request);
-        var pageData = PolicyExtractionPrompt.BuildUserContent(safeRequest);
-        if (Encoding.UTF8.GetByteCount(pageData) > limits.MaxPageDataBytes)
-            throw new AiExtractionException(AiFailureKind.RequestLimit);
-        var schema = PolicyExtractionSchema.Create();
-        // Conservative byte-based estimate including schema, instructions and framing.
-        var estimatedInput = Encoding.UTF8.GetByteCount(pageData) +
-            Encoding.UTF8.GetByteCount(schema) +
-            Encoding.UTF8.GetByteCount(PolicyExtractionPrompt.Instructions) + 1024;
-        var estimate = limits.Pricing.Calculate(new(estimatedInput, limits.MaxOutputTokens, 0,
-            estimatedInput + limits.MaxOutputTokens)) * (limits.MaxRetries + 1);
+        if (!OpenAiPayloadPreparation.MatchesConfiguration(request.AuthorizedFingerprint, limits))
+            throw new AiExtractionException(AiFailureKind.StalePreparation);
+        var payload = OpenAiPayloadPreparation.Build(request, limits, cancellationToken);
+        var preview = payload.Preview;
+        if (!string.Equals(request.AuthorizedFingerprint, preview.Fingerprint, StringComparison.Ordinal))
+            throw new AiExtractionException(AiFailureKind.StalePreparation);
+        var safeRequest = payload.SafeRequest;
+        var schema = preview.Schema;
+        var estimate = preview.EstimatedMaximumUsd;
         if (estimate > limits.MaxRequestCostUsd!.Value)
             throw new AiExtractionException(AiFailureKind.BudgetExceeded);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -58,9 +45,8 @@ public sealed class OpenAiPolicyExtractionProvider(IOpenAiPolicyTransport transp
         OpenAiTransportResult response;
         try
         {
-            response = await transport.CompleteAsync(PolicyExtractionPrompt.Instructions, pageData,
-                schema, deadline.Token);
-            deadline.Token.ThrowIfCancellationRequested();
+            response = await transport.CompleteAsync(preview.Instructions, preview.PageData,
+                preview.Schema, deadline.Token);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -90,10 +76,10 @@ public sealed class OpenAiPolicyExtractionProvider(IOpenAiPolicyTransport transp
             throw new AiExtractionException(deadline.IsCancellationRequested
                 ? AiFailureKind.Timeout : AiFailureKind.Network);
         }
-        catch (AiExtractionException)
+        catch (AiExtractionException ex)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (deadline.IsCancellationRequested) throw new AiExtractionException(AiFailureKind.Timeout);
+            if (deadline.IsCancellationRequested) throw new AiExtractionException(AiFailureKind.Timeout, usage: ex.Usage);
             throw;
         }
         catch (JsonException)
@@ -102,13 +88,20 @@ public sealed class OpenAiPolicyExtractionProvider(IOpenAiPolicyTransport transp
             throw new AiExtractionException(AiFailureKind.InvalidResponse);
         }
         cancellationToken.ThrowIfCancellationRequested();
-        var json = response.Json;
+        if (response is null)
+            throw new AiExtractionException(AiFailureKind.InvalidResponse);
+        var validUsage = response.Usage is { IsValid: true } ? response.Usage : null;
+        var diagnostics = new AiUsageDiagnostics(validUsage, estimate,
+            validUsage is null ? null : limits.Pricing.Calculate(validUsage));
+        if (deadline.IsCancellationRequested)
+            throw new AiExtractionException(AiFailureKind.Timeout, usage: diagnostics);
         if (response.Usage is { IsValid: false })
-            throw new AiExtractionException(AiFailureKind.InvalidResponse);
-        var diagnostics = new AiUsageDiagnostics(response.Usage, estimate,
-            response.Usage is null ? null : limits.Pricing.Calculate(response.Usage));
+            throw new AiExtractionException(AiFailureKind.InvalidResponse, usage: diagnostics);
+        if (response.Failure is { } failure)
+            throw new AiExtractionException(failure, usage: diagnostics);
+        var json = response.Json;
         if (string.IsNullOrWhiteSpace(json) || Encoding.UTF8.GetByteCount(json) > limits.MaxResponseBytes)
-            throw new AiExtractionException(AiFailureKind.InvalidResponse);
+            throw new AiExtractionException(AiFailureKind.InvalidResponse, usage: diagnostics);
         PolicyExtractionPayload p;
         try
         {
@@ -118,7 +111,7 @@ public sealed class OpenAiPolicyExtractionProvider(IOpenAiPolicyTransport transp
         }
         catch (JsonException)
         {
-            throw new AiExtractionException(AiFailureKind.InvalidResponse);
+            throw new AiExtractionException(AiFailureKind.InvalidResponse, usage: diagnostics);
         }
         var result = new AiPolicyExtractionResult(request.DocumentId, "OpenAI", p.Status,
             p.PolicyNumber, p.InsurerName, p.PolicyTermYears, p.Benefits, p.SurrenderValues,
@@ -140,7 +133,7 @@ public sealed class OpenAiPolicyExtractionProvider(IOpenAiPolicyTransport transp
         }
         catch (InvalidOperationException)
         {
-            throw new AiExtractionException(AiFailureKind.ContractViolation);
+            throw new AiExtractionException(AiFailureKind.ContractViolation, usage: diagnostics);
         }
     }
 }

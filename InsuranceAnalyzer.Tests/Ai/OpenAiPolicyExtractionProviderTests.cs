@@ -46,7 +46,7 @@ public sealed class OpenAiPolicyExtractionProviderTests
     public async Task MapsStructuredResponseWithLocalIdentity()
     {
         var transport = new FakeTransport(JsonSerializer.Serialize(Payload(), Options));
-        var result = await new OpenAiPolicyExtractionProvider(transport, TestAiOptions.Authorized()).ExtractAsync(Request());
+        var result = await new TestAuthorizedProvider(transport, TestAiOptions.Authorized()).ExtractAsync(Request());
         Assert.Equal(12, result.DocumentId);
         Assert.Equal("OpenAI", result.Provider);
         Assert.Equal("ABC", result.PolicyNumber.Value);
@@ -73,7 +73,7 @@ public sealed class OpenAiPolicyExtractionProviderTests
             Missing<AiEligibilityType?>(), Missing<decimal?>(), Missing<AiSurrenderValueType?>(),
             Missing<string>(), Missing<string>(), Missing<string>());
         var payload = Payload() with { Benefits = [benefit], SurrenderValues = [surrender] };
-        var result = await new OpenAiPolicyExtractionProvider(
+        var result = await new TestAuthorizedProvider(
             new FakeTransport(JsonSerializer.Serialize(payload, Options)), TestAiOptions.Authorized()).ExtractAsync(Request());
         Assert.Equal(AiGuaranteeType.Guaranteed, result.Benefits[0].Guarantee.Value);
         Assert.Equal(1000m, result.Benefits[0].Amount.Value);
@@ -84,7 +84,7 @@ public sealed class OpenAiPolicyExtractionProviderTests
     public async Task LowQualityPagesRequireReview()
     {
         var transport = new FakeTransport(JsonSerializer.Serialize(Payload(), Options));
-        var result = await new OpenAiPolicyExtractionProvider(transport, TestAiOptions.Authorized()).ExtractAsync(Request("NeedsReview"));
+        var result = await new TestAuthorizedProvider(transport, TestAiOptions.Authorized()).ExtractAsync(Request("NeedsReview"));
         Assert.Equal(AiExtractionStatus.NeedsReview, result.Status);
     }
 
@@ -92,7 +92,7 @@ public sealed class OpenAiPolicyExtractionProviderTests
     public async Task FabricatedEvidenceFailsClosed()
     {
         var payload = Payload() with { PolicyNumber = Found("ABC", "fabricated text") };
-        var provider = new OpenAiPolicyExtractionProvider(new FakeTransport(JsonSerializer.Serialize(payload, Options)), TestAiOptions.Authorized());
+        var provider = new TestAuthorizedProvider(new FakeTransport(JsonSerializer.Serialize(payload, Options)), TestAiOptions.Authorized());
         Assert.Equal(AiFailureKind.ContractViolation, (await Assert.ThrowsAsync<AiExtractionException>(() => provider.ExtractAsync(Request()))).Kind);
     }
 
@@ -103,7 +103,7 @@ public sealed class OpenAiPolicyExtractionProviderTests
     {
         var json = JsonSerializer.SerializeToNode(Payload(), Options)!.AsObject();
         json.Remove(property);
-        var provider = new OpenAiPolicyExtractionProvider(new FakeTransport(json.ToJsonString()), TestAiOptions.Authorized());
+        var provider = new TestAuthorizedProvider(new FakeTransport(json.ToJsonString()), TestAiOptions.Authorized());
         Assert.Equal(AiFailureKind.InvalidResponse, (await Assert.ThrowsAsync<AiExtractionException>(() => provider.ExtractAsync(Request()))).Kind);
     }
 
@@ -112,7 +112,7 @@ public sealed class OpenAiPolicyExtractionProviderTests
     {
         var json = JsonSerializer.SerializeToNode(Payload(), Options)!.AsObject();
         json["documentId"] = 99;
-        var provider = new OpenAiPolicyExtractionProvider(new FakeTransport(json.ToJsonString()), TestAiOptions.Authorized());
+        var provider = new TestAuthorizedProvider(new FakeTransport(json.ToJsonString()), TestAiOptions.Authorized());
         Assert.Equal(AiFailureKind.InvalidResponse, (await Assert.ThrowsAsync<AiExtractionException>(() => provider.ExtractAsync(Request()))).Kind);
     }
 
@@ -123,7 +123,7 @@ public sealed class OpenAiPolicyExtractionProviderTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            new OpenAiPolicyExtractionProvider(transport, TestAiOptions.Authorized()).ExtractAsync(Request(), cts.Token));
+            new TestAuthorizedProvider(transport, TestAiOptions.Authorized()).ExtractAsync(Request(), cts.Token));
         Assert.Equal(0, transport.Calls);
     }
 
@@ -145,7 +145,7 @@ public sealed class OpenAiPolicyExtractionProviderTests
     public async Task AmbiguousPayloadCannotRemainCompleted()
     {
         var payload = Payload() with { PolicyNumber = new(null, AiValueStatus.Ambiguous, Sources: [], Alternatives: []) };
-        var result = await new OpenAiPolicyExtractionProvider(
+        var result = await new TestAuthorizedProvider(
             new FakeTransport(JsonSerializer.Serialize(payload, Options)), TestAiOptions.Authorized()).ExtractAsync(Request());
         Assert.Equal(AiExtractionStatus.NeedsReview, result.Status);
     }
@@ -154,7 +154,7 @@ public sealed class OpenAiPolicyExtractionProviderTests
     public async Task NegativeFinancialPayloadFailsClosed()
     {
         var payload = Payload() with { PremiumAmount = Found<decimal?>(-1000m, "1000") };
-        var provider = new OpenAiPolicyExtractionProvider(new FakeTransport(JsonSerializer.Serialize(payload, Options)), TestAiOptions.Authorized());
+        var provider = new TestAuthorizedProvider(new FakeTransport(JsonSerializer.Serialize(payload, Options)), TestAiOptions.Authorized());
         Assert.Equal(AiFailureKind.ContractViolation, (await Assert.ThrowsAsync<AiExtractionException>(() => provider.ExtractAsync(Request()))).Kind);
     }
 }

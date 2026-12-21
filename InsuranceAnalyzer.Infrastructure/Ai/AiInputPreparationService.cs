@@ -1,3 +1,4 @@
+using System.Text.Json;
 using InsuranceAnalyzer.Application.Ai;
 using InsuranceAnalyzer.Application.Documents;
 
@@ -11,12 +12,23 @@ public sealed class AiInputPreparationService(IPolicyDocumentService documents)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(documentId);
+        if (documents is IPolicyDocumentSnapshotReader snapshotReader)
+        {
+            var snapshot = await snapshotReader.ReadAiSnapshotAsync(documentId, cancellationToken);
+            if (snapshot.Document is null) return new(AiInputEligibility.DocumentNotFound);
+            if (snapshot.Document.Id != documentId) return new(AiInputEligibility.InvalidPageRecords);
+            return Prepare(snapshot.Document, snapshot.Pages, cancellationToken);
+        }
+        // Compatibility path for alternate document readers: reject metadata changes
+        // during the read. The SQL Server implementation uses a serializable snapshot.
         var document = await documents.GetByIdAsync(documentId, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (document is null) return new(AiInputEligibility.DocumentNotFound);
         if (document.Id != documentId) return new(AiInputEligibility.InvalidPageRecords);
         if (!IsFinished(document)) return new(AiInputEligibility.ProcessingIncomplete);
         var pages = await documents.GetPagesAsync(documentId, cancellationToken);
+        var current = await documents.GetByIdAsync(documentId, cancellationToken);
+        if (current != document) return new(AiInputEligibility.InvalidPageRecords);
         return Prepare(document, pages, cancellationToken);
     }
 
@@ -81,7 +93,19 @@ public sealed class AiInputPreparationService(IPolicyDocumentService documents)
         }
         cancellationToken.ThrowIfCancellationRequested();
         if (usable == 0) return new(AiInputEligibility.NoUsableText, null, usable, missing, redacted);
-        var request = new AiPolicyExtractionRequest(document.Id, prepared.AsReadOnly());
+        // Retain only a digest of the original snapshot so even edits to masked
+        // content invalidate old approval. It is not part of the outbound data.
+        var sourceFingerprint = OpenAiPayloadPreparation.Hash(JsonSerializer.Serialize(new
+        {
+            document.Id, document.InsurancePolicyId, document.PolicyNumber, document.PolicyholderName,
+            document.ProcessingStatus, document.PageCount, document.UploadedUtc,
+            Pages = pages.OrderBy(p => p.PageNumber).Select(p => new
+            {
+                p.PageNumber, p.ExtractedText, p.QualityStatus, p.ExtractionSource
+            })
+        }));
+        var request = new AiPolicyExtractionRequest(document.Id, prepared.AsReadOnly(),
+            SourceFingerprint: sourceFingerprint);
         AiExtractionContractValidator.ValidateRequest(request);
         return new(review ? AiInputEligibility.ReadyWithReview : AiInputEligibility.Ready,
             request, usable, missing, redacted);

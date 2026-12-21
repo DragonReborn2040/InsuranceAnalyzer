@@ -4,14 +4,15 @@ namespace InsuranceAnalyzer.Application.Ai;
 public enum AiFailureKind
 {
     AuthorizationRequired, BudgetExceeded, RequestLimit, Timeout, Authentication, RateLimited, ServiceUnavailable,
-    Network, RequestRejected, Refused, Truncated, InvalidResponse, ContractViolation
+    Network, RequestRejected, Refused, Truncated, InvalidResponse, ContractViolation, StalePreparation, ProviderReportedFailure, Unexpected
 }
 
-public sealed class AiExtractionException(AiFailureKind kind, int? httpStatus = null)
+public sealed class AiExtractionException(AiFailureKind kind, int? httpStatus = null, AiUsageDiagnostics? usage = null)
     : InvalidOperationException(MessageFor(kind))
 {
     public AiFailureKind Kind { get; } = kind;
     public int? HttpStatus { get; } = httpStatus;
+    public AiUsageDiagnostics? Usage { get; } = usage;
 
     private static string MessageFor(AiFailureKind kind) => kind switch
     {
@@ -28,6 +29,7 @@ public sealed class AiExtractionException(AiFailureKind kind, int? httpStatus = 
         AiFailureKind.Truncated => "AI extraction response was truncated.",
         AiFailureKind.InvalidResponse => "AI extraction response was invalid.",
         AiFailureKind.ContractViolation => "AI extraction contract validation failed.",
+        AiFailureKind.StalePreparation => "AI authorization no longer matches the prepared payload.",
         _ => "AI extraction failed."
     };
 }

@@ -123,6 +123,18 @@ public sealed class AiInputPreparationTests
     }
 
     [Fact]
+    public void MaskedEditsStillChangeSourceFingerprint()
+    {
+        var document = Document();
+        var first = AiInputPreparationService.Prepare(document, [Page(1, "Email: first@example.com\nMaturity benefit 5000"), Page(2)]);
+        var second = AiInputPreparationService.Prepare(document, [Page(1, "Email: second@example.com\nMaturity benefit 5000"), Page(2)]);
+        Assert.Equal(PolicyExtractionPrompt.BuildUserContent(first.Request!),
+            PolicyExtractionPrompt.BuildUserContent(second.Request!));
+        Assert.NotNull(first.Request!.SourceFingerprint);
+        Assert.NotEqual(first.Request.SourceFingerprint, second.Request!.SourceFingerprint);
+    }
+
+    [Fact]
     public async Task DocumentReaderSkipsPagesWhenDocumentAbsentOrProcessing()
     {
         var reader = new Reader(null);

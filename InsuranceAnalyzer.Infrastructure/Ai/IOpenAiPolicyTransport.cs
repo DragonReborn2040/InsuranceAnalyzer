@@ -8,4 +8,5 @@ public interface IOpenAiPolicyTransport
         CancellationToken cancellationToken);
 }
 
-public sealed record OpenAiTransportResult(string Json, AiTokenUsage? Usage = null);
+public sealed record OpenAiTransportResult(string Json, AiTokenUsage? Usage = null,
+    AiFailureKind? Failure = null);

@@ -17,7 +17,8 @@ public enum AiSurrenderValueType
 // Page numbers are one-based physical PDF page numbers, not text offsets.
 public sealed record AiSourceReference(int PageNumber, string? Excerpt = null);
 public sealed record AiExtractionPage(int PageNumber, string Text, string QualityStatus, string ExtractionSource);
-public sealed record AiPolicyExtractionRequest(int DocumentId, IReadOnlyList<AiExtractionPage> Pages, bool ExternalAiAuthorized = false);
+public sealed record AiPolicyExtractionRequest(int DocumentId, IReadOnlyList<AiExtractionPage> Pages, bool ExternalAiAuthorized = false,
+    string? SourceFingerprint = null, string? AuthorizedFingerprint = null);
 
 // Confidence is an optional provider-assigned indicator, never a verified probability.
 public sealed record AiAlternative<T>(T Value, IReadOnlyList<AiSourceReference> Sources);
