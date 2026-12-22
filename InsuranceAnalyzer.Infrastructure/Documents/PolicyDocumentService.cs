@@ -340,6 +340,14 @@ public sealed class PolicyDocumentService(
                 await contextFactory.CreateDbContextAsync(
                     cancellationToken);
 
+            // Serialize deletion with admission/terminal writes across cooperating
+            // processes. The durable Running row remains locked out until recovery.
+            await using var tx = await db.Database.BeginTransactionAsync(
+                System.Data.IsolationLevel.Serializable, cancellationToken);
+            if (!await AiDatabaseLock.TryAcquireAsync(db, AiDatabaseLock.DocumentResource(id), 0, cancellationToken) ||
+                await db.AiExtractionRuns.AnyAsync(r => r.PolicyDocumentId == id && r.State == "Running", cancellationToken))
+                throw new InvalidOperationException("Document is busy with AI extraction or deletion. Retry later.");
+
             var document =
                 await db.PolicyDocuments
                     .SingleOrDefaultAsync(
@@ -353,10 +361,12 @@ public sealed class PolicyDocumentService(
                 document.StoragePath,
                 cancellationToken);
 
-            db.PolicyDocuments.Remove(document);
+            if (await db.AiExtractionRuns.AnyAsync(r => r.PolicyDocumentId == id, cancellationToken))
+                db.AuditLogs.Add(AiAudit.Create(AiAuditAction.DocumentAiHistoryDeleted, id));
 
-            await db.SaveChangesAsync(
-                cancellationToken);
+            db.PolicyDocuments.Remove(document);
+            await db.SaveChangesAsync(cancellationToken);
+            await tx.CommitAsync(cancellationToken);
         }
         finally { aiGate.Exit(id); }
     }

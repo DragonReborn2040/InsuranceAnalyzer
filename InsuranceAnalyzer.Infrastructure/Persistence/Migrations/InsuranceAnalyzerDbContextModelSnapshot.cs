@@ -22,6 +22,34 @@ namespace InsuranceAnalyzer.Infrastructure.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiAuthorizationConsumption", b =>
+                {
+                    b.Property<string>("ApprovalHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime>("ConsumedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("ReextractionAuthorized")
+                        .HasColumnType("bit");
+
+                    b.Property<long>("RunId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("ApprovalHash");
+
+                    b.HasIndex("RunId")
+                        .IsUnique();
+
+                    b.ToTable("AiAuthorizationConsumptions", t =>
+                        {
+                            t.HasCheckConstraint("CK_AiAuthorizationConsumptions_Hash", "LEN([ApprovalHash]) = 64 AND [ApprovalHash] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^0-9A-F]%'");
+                            t.HasCheckConstraint("CK_AiAuthorizationConsumptions_RunId", "[RunId] > 0");
+                        });
+                });
+
             modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionRun", b =>
                 {
                     b.Property<DateTime>("CreatedUtc")
@@ -84,7 +112,13 @@ namespace InsuranceAnalyzer.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("PolicyDocumentId")
+                        .IsUnique()
+                        .HasFilter("[State] = 'Running'");
+
                     b.HasIndex("PolicyDocumentId", "CreatedUtc");
+
+                    b.HasIndex("PolicyDocumentId", "Provider", "Model", "PromptVersion", "SourceFingerprint");
 
                     b.ToTable("AiExtractionRuns", t =>
                         {

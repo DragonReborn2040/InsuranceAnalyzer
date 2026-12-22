@@ -68,6 +68,7 @@ public sealed class AiPersistedExecutionTests
         public AiOrchestrationResult? Completed { get; private set; }
         public AiUsageDiagnostics? CancelledUsage { get; private set; }
         public bool FailStart, FailComplete, FailCancel, StaleStart, StaleFinish;
+        public AiPersistedRefusalReason? Refusal { get; set; }
         public Action? AfterStart { get; set; }
         public Func<Task>? BeforeComplete { get; set; }
 
@@ -77,6 +78,7 @@ public sealed class AiPersistedExecutionTests
             Starts++;
             Start = start;
             if (FailStart) throw new AiPersistenceException(null);
+            if (Refusal is { } reason) throw new AiAdmissionRejectedException(reason);
             if (StaleStart) return Task.FromResult<AiRunHandle?>(null);
             AfterStart?.Invoke();
             return Task.FromResult<AiRunHandle?>(new(17, start.DocumentId, start.Provider, start.SourceFingerprint, [1]));
@@ -123,13 +125,14 @@ public sealed class AiPersistedExecutionTests
             Service = new AiPersistedExtractionService(Orchestrator, Store);
         }
 
-        public async Task<AiPersistedAuthorization> Approve(bool expired = false, string actor = "local-test-actor")
+        public async Task<AiPersistedAuthorization> Approve(bool expired = false, string actor = "local-test-actor", Guid? approvalId = null,
+            bool reextract = false)
         {
             var prepared = await Service.PrepareAsync(7);
             Assert.Equal(AiOrchestrationOutcome.Ready, prepared.Outcome);
             return new()
             {
-                Fingerprint = prepared.Preview!.Fingerprint, AuthorizedBy = actor, ConsentVersion = "v1",
+                ApprovalId = approvalId ?? Guid.NewGuid(), AllowReextraction = reextract, Fingerprint = prepared.Preview!.Fingerprint, AuthorizedBy = actor, ConsentVersion = "v1",
                 AuthorizedUtc = DateTime.UtcNow.AddMinutes(-2),
                 ExpiresUtc = DateTime.UtcNow.AddMinutes(expired ? -1 : 5)
             };
@@ -372,6 +375,7 @@ public sealed class AiPersistedExecutionTests
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var execution = scope.ServiceProvider.GetRequiredService<IAiPersistedExtractionService>();
+        Assert.IsType<AiInterruptedRunRecoveryService>(scope.ServiceProvider.GetRequiredService<IAiInterruptedRunRecoveryService>());
         var result = await execution.ExecuteAsync(7);
         Assert.Equal(AiOrchestrationOutcome.Disabled, result.Result.Outcome);
         Assert.Null(result.RunId);
@@ -388,6 +392,48 @@ public sealed class AiPersistedExecutionTests
         Assert.Equal(AiOrchestrationOutcome.Succeeded, persisted.Result.Outcome);
         Assert.Equal(1, f.Store.Completes);
         Assert.Equal(0, f.Store.Cancels);
+    }
+
+    [Theory]
+    [InlineData(AiPersistedRefusalReason.DocumentBusy, AiOrchestrationOutcome.AlreadyInProgress)]
+    [InlineData(AiPersistedRefusalReason.DuplicateAttempt, AiOrchestrationOutcome.Failed)]
+    [InlineData(AiPersistedRefusalReason.ApprovalAlreadyConsumed, AiOrchestrationOutcome.AuthorizationRequired)]
+    public async Task DurableAdmissionRefusalNeverInvokesProvider(AiPersistedRefusalReason reason,
+        AiOrchestrationOutcome outcome)
+    {
+        var f = new Fixture();
+        var approval = await f.Approve();
+        f.Store.Refusal = reason;
+        var result = await f.Service.ExecuteAsync(7, approval);
+        Assert.Null(result.RunId);
+        Assert.Equal(reason, result.RefusalReason);
+        Assert.Equal(outcome, result.Result.Outcome);
+        Assert.Equal(0, f.Factory.Calls);
+        Assert.Equal(0, f.Store.Completes);
+        Assert.True(f.Gate.TryEnter(7));
+        f.Gate.Exit(7);
+    }
+
+    [Fact]
+    public async Task EmptyApprovalIdentityRefusedBeforeDatabaseStart()
+    {
+        var f = new Fixture();
+        var result = await f.Service.ExecuteAsync(7, await f.Approve(approvalId: Guid.Empty));
+        Assert.Equal(AiOrchestrationOutcome.AuthorizationRequired, result.Result.Outcome);
+        Assert.Null(result.RunId);
+        Assert.Equal(0, f.Store.Starts);
+        Assert.Equal(0, f.Factory.Calls);
+    }
+
+    [Fact]
+    public async Task ExplicitReextractionIntentIsPassedToAdmission()
+    {
+        var f = new Fixture();
+        var approval = await f.Approve(reextract: true);
+        var result = await f.Service.ExecuteAsync(7, approval);
+        Assert.Equal(AiOrchestrationOutcome.Succeeded, result.Result.Outcome);
+        Assert.Equal(approval.ApprovalId, f.Store.Start!.Authorization!.ApprovalId);
+        Assert.True(f.Store.Start.Authorization.AllowReextraction);
     }
 
     [Fact]

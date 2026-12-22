@@ -71,6 +71,7 @@ public sealed class AiExtractionOrchestrator(
         internal AiPersistedAuthorization? Authorization { get; } = authorization;
         internal AiRunHandle? Handle { get; set; }
         internal AiUsageDiagnostics? Usage { get; set; }
+        internal AiPersistedRefusalReason? RefusalReason { get; set; }
     }
 
     private async Task<AiPersistedExtractionResult> ExecuteGuardedAsync(int documentId,
@@ -78,7 +79,8 @@ public sealed class AiExtractionOrchestrator(
     {
         token.ThrowIfCancellationRequested();
         if (!gate.TryEnter(documentId))
-            return new(null, new(AiOrchestrationOutcome.AlreadyInProgress));
+            return new(null, new(AiOrchestrationOutcome.AlreadyInProgress),
+                context is null ? null : AiPersistedRefusalReason.DocumentBusy);
         try
         {
             AiOrchestrationResult result;
@@ -98,7 +100,7 @@ public sealed class AiExtractionOrchestrator(
                 }
                 throw;
             }
-            if (context?.Handle is not { } handle) return new(null, result);
+            if (context?.Handle is not { } handle) return new(null, result, context?.RefusalReason);
             // Short, independent local transaction. No provider call happens in it.
             using var terminal = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var committed = await context.Store.CompleteAsync(handle, result, terminal.Token);
@@ -161,12 +163,26 @@ public sealed class AiExtractionOrchestrator(
                     approvedPreview?.EstimatedMaximumUsd);
                 AiRunMapping.ValidateStart(start, DateTime.UtcNow);
                 try { context.Handle = await context.Store.StartAsync(start, cancellationToken); }
+                catch (AiAdmissionRejectedException rejected)
+                {
+                    context.RefusalReason = rejected.Reason;
+                    return rejected.Reason switch
+                    {
+                        AiPersistedRefusalReason.DocumentBusy => new(AiOrchestrationOutcome.AlreadyInProgress, eligibility),
+                        AiPersistedRefusalReason.ApprovalAlreadyConsumed => new(AiOrchestrationOutcome.AuthorizationRequired,
+                            eligibility, Failure: AiFailureKind.AuthorizationRequired),
+                        _ => new(AiOrchestrationOutcome.Failed, eligibility, Failure: AiFailureKind.RequestRejected)
+                    };
+                }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (AiExtractionException) { throw; }
                 catch (AiPersistenceException) { throw; }
                 catch (Exception) { throw new AiPersistenceException(null); }
                 if (context.Handle is null)
+                {
+                    context.RefusalReason = AiPersistedRefusalReason.SourceChanged;
                     return new(AiOrchestrationOutcome.StalePreparation, eligibility, Failure: AiFailureKind.StalePreparation);
+                }
                 // The local transaction may have taken time. Refuse if consent
                 // expired or the captured execution configuration is now stale.
                 var current = AiExecutionProviderFactory.Capture(configuration.CurrentValue);

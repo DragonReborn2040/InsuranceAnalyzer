@@ -140,7 +140,7 @@ public sealed class AiPersistenceModelTests
     public void SnapshotMatchesRuntimeModel()
     {
         using var db = CreateContext();
-        Assert.Equal(Current, db.Database.GetMigrations().Last());
+        Assert.Equal("20261222180000_AddAiExtractionDurability", db.Database.GetMigrations().Last());
         Assert.False(db.Database.HasPendingModelChanges());
     }
 

@@ -34,7 +34,7 @@ internal static class AiRunMapping
         value.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'F');
 
     internal static bool ValidAuthorization(AiPersistedAuthorization? approval, DateTime now)
-        => approval is not null &&
+        => approval is not null && approval.ApprovalId != Guid.Empty &&
            approval.Fingerprint is { Length: 129 } &&
            approval.Fingerprint[64] == '.' &&
            IsDigest(approval.Fingerprint[..64]) && IsDigest(approval.Fingerprint[65..]) &&
@@ -150,8 +150,46 @@ internal sealed class AiRunStore(IDbContextFactory<InsuranceAnalyzerDbContext> f
             AiRunMapping.ValidateStart(start, DateTime.UtcNow);
             await using var db = await factory.CreateDbContextAsync(token);
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
+            if (!await AiDatabaseLock.TryAcquireAsync(db, AiDatabaseLock.DocumentResource(start.DocumentId), 0, token))
+                throw new AiAdmissionRejectedException(AiPersistedRefusalReason.DocumentBusy);
+            // Lock ordering is document, then approval; the approval lock protects
+            // the globally unique tombstone even across different documents.
+            var approvalHash = start.Authorization is { } authorization
+                ? AiDurability.ApprovalHash(authorization.ApprovalId) : null;
+            if (approvalHash is not null &&
+                !await AiDatabaseLock.TryAcquireAsync(db, AiDatabaseLock.ApprovalResource(approvalHash), 0, token))
+                throw new AiAdmissionRejectedException(AiPersistedRefusalReason.DocumentBusy);
             var current = await ReadCurrentAsync(db, start.DocumentId, token);
-            if (current?.SourceFingerprint != start.SourceFingerprint) return null;
+            if (current?.SourceFingerprint != start.SourceFingerprint)
+            {
+                db.AuditLogs.Add(AiAudit.Create(AiAuditAction.AdmissionSourceChanged, start.DocumentId));
+                await db.SaveChangesAsync(token);
+                await tx.CommitAsync(token);
+                return null;
+            }
+            var active = await db.AiExtractionRuns.AnyAsync(r =>
+                r.PolicyDocumentId == start.DocumentId && r.State == "Running", token);
+            var consumed = approvalHash is not null && await db.AiAuthorizationConsumptions.AnyAsync(
+                a => a.ApprovalHash == approvalHash, token);
+            var duplicate = await db.AiExtractionRuns.AnyAsync(r =>
+                r.PolicyDocumentId == start.DocumentId && r.Provider == start.Provider &&
+                r.Model == start.Model && r.PromptVersion == start.PromptVersion &&
+                r.SourceFingerprint == start.SourceFingerprint, token);
+            var refusal = AiDurability.Admission(active, consumed, duplicate,
+                start.Authorization?.AllowReextraction == true);
+            if (refusal is { } reason)
+            {
+                var action = reason switch
+                {
+                    AiPersistedRefusalReason.DocumentBusy => AiAuditAction.AdmissionBusy,
+                    AiPersistedRefusalReason.ApprovalAlreadyConsumed => AiAuditAction.AdmissionReplay,
+                    _ => AiAuditAction.AdmissionDuplicate
+                };
+                db.AuditLogs.Add(AiAudit.Create(action, start.DocumentId));
+                await db.SaveChangesAsync(token);
+                await tx.CommitAsync(token);
+                throw new AiAdmissionRejectedException(reason);
+            }
             var now = DateTime.UtcNow;
             AiRunMapping.ValidateStart(start, now);
             var run = new AiExtractionRun
@@ -165,13 +203,20 @@ internal sealed class AiRunStore(IDbContextFactory<InsuranceAnalyzerDbContext> f
             await db.SaveChangesAsync(token);
             id = run.Id;
             if (start.Authorization is { } approval)
+            {
                 db.AiExtractionAuthorizations.Add(AiRunMapping.Authorization(run.Id, approval));
+                db.AiAuthorizationConsumptions.Add(AiDurability.Consume(run.Id, approval, now));
+                db.AuditLogs.Add(AiAudit.Create(AiAuditAction.ApprovalConsumed, start.DocumentId, run.Id));
+            }
+            db.AuditLogs.Add(AiAudit.Create(duplicate ? AiAuditAction.ReextractionStarted : AiAuditAction.RunStarted,
+                start.DocumentId, run.Id));
             if (start.Estimate is decimal estimate)
                 db.AiUsageDiagnostics.Add(new() { RunId = run.Id, EstimatedMaximumUsd = estimate });
             await db.SaveChangesAsync(token);
             await tx.CommitAsync(token);
             return new(run.Id, run.PolicyDocumentId, run.Provider, start.SourceFingerprint, run.RowVersion.ToArray());
         }
+        catch (AiAdmissionRejectedException) { throw; }
         catch (AiExtractionException) { throw; }
         catch (OperationCanceledException) when (token.IsCancellationRequested && id is null) { throw; }
         catch (Exception) { throw new AiPersistenceException(id); }
@@ -184,6 +229,8 @@ internal sealed class AiRunStore(IDbContextFactory<InsuranceAnalyzerDbContext> f
         {
             await using var db = await factory.CreateDbContextAsync(token);
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
+            if (!await AiDatabaseLock.TryAcquireAsync(db, AiDatabaseLock.DocumentResource(handle.DocumentId), 5000, token))
+                throw new AiPersistenceException(handle.Id);
             var run = await LoadRunningAsync(db, handle, token);
             var current = await ReadCurrentAsync(db, handle.DocumentId, token);
             if (current?.SourceFingerprint != handle.SourceFingerprint)
@@ -214,6 +261,8 @@ internal sealed class AiRunStore(IDbContextFactory<InsuranceAnalyzerDbContext> f
             run.Outcome = result.Outcome.ToString();
             run.FailureKind = result.Failure?.ToString();
             run.FinishedUtc = TerminalTime(run);
+            db.AuditLogs.Add(AiAudit.Create(AiAuditAction.RunFinished, handle.DocumentId, handle.Id,
+                result.Outcome, result.Failure));
             await db.SaveChangesAsync(token);
             await tx.CommitAsync(token);
             return result;
@@ -227,10 +276,13 @@ internal sealed class AiRunStore(IDbContextFactory<InsuranceAnalyzerDbContext> f
         {
             await using var db = await factory.CreateDbContextAsync(token);
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
+            if (!await AiDatabaseLock.TryAcquireAsync(db, AiDatabaseLock.DocumentResource(handle.DocumentId), 5000, token))
+                throw new AiPersistenceException(handle.Id);
             var run = await LoadRunningAsync(db, handle, token);
             await UpdateUsageAsync(db, handle, usage, token);
             run.State = "Cancelled";
             run.FinishedUtc = TerminalTime(run);
+            db.AuditLogs.Add(AiAudit.Create(AiAuditAction.RunCancelled, handle.DocumentId, handle.Id));
             await db.SaveChangesAsync(token);
             await tx.CommitAsync(token);
         }

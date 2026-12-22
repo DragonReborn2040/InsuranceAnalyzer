@@ -38,6 +38,8 @@ public static class AiServiceRegistration
             sp.GetRequiredService<IDbContextFactory<InsuranceAnalyzerDbContext>>()));
         services.AddScoped<IAiPersistedExtractionService>(sp => new AiPersistedExtractionService(
             sp.GetRequiredService<AiExtractionOrchestrator>(), sp.GetRequiredService<IAiRunStore>()));
+        services.AddScoped<IAiInterruptedRunRecoveryService>(sp => new AiInterruptedRunRecoveryService(
+            sp.GetRequiredService<IDbContextFactory<InsuranceAnalyzerDbContext>>(), sp.GetRequiredService<AiExecutionGate>()));
         // Retain the low-level provider contract for existing callers/tests;
         // the orchestrator uses the factory with its own captured configuration.
         services.AddScoped<IAiPolicyExtractionProvider>(sp =>

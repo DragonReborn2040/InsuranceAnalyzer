@@ -36,6 +36,21 @@ internal static class AiPersistenceConfiguration
             e.HasOne<PolicyDocument>().WithMany()
                 .HasForeignKey(x => x.PolicyDocumentId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.PolicyDocumentId, x.CreatedUtc });
+            e.HasIndex(x => x.PolicyDocumentId).IsUnique().HasFilter("[State] = 'Running'");
+            e.HasIndex(x => new { x.PolicyDocumentId, x.Provider, x.Model, x.PromptVersion, x.SourceFingerprint });
+        });
+
+        modelBuilder.Entity<AiAuthorizationConsumption>(e =>
+        {
+            e.ToTable("AiAuthorizationConsumptions", t =>
+            {
+                t.HasCheckConstraint("CK_AiAuthorizationConsumptions_Hash",
+                    "LEN([ApprovalHash]) = 64 AND [ApprovalHash] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^0-9A-F]%'");
+                t.HasCheckConstraint("CK_AiAuthorizationConsumptions_RunId", "[RunId] > 0");
+            });
+            e.HasKey(x => x.ApprovalHash);
+            e.Property(x => x.ApprovalHash).HasMaxLength(64).IsRequired().ValueGeneratedNever();
+            e.HasIndex(x => x.RunId).IsUnique();
         });
 
         modelBuilder.Entity<AiExtractionResult>(e =>

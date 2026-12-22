@@ -20,6 +20,7 @@ public sealed class InsuranceAnalyzerDbContext(DbContextOptions<InsuranceAnalyze
     public DbSet<CalculationAdjustment> CalculationAdjustments => Set<CalculationAdjustment>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
+    public DbSet<AiAuthorizationConsumption> AiAuthorizationConsumptions => Set<AiAuthorizationConsumption>();
     public DbSet<AiExtractionRun> AiExtractionRuns => Set<AiExtractionRun>();
     public DbSet<AiExtractionResult> AiExtractionResults => Set<AiExtractionResult>();
     public DbSet<AiSourceEvidence> AiSourceEvidence => Set<AiSourceEvidence>();
