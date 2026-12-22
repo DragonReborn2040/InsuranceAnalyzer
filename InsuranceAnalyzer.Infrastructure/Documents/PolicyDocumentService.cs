@@ -357,16 +357,31 @@ public sealed class PolicyDocumentService(
             if (document is null)
                 return;
 
-            await storage.DeleteAsync(
-                document.StoragePath,
-                cancellationToken);
-
             if (await db.AiExtractionRuns.AnyAsync(r => r.PolicyDocumentId == id, cancellationToken))
                 db.AuditLogs.Add(AiAudit.Create(AiAuditAction.DocumentAiHistoryDeleted, id));
 
             db.PolicyDocuments.Remove(document);
+            // Execute SQL writes first, without committing. Constraint or audit
+            // failures must not remove the only physical copy of a document.
             await db.SaveChangesAsync(cancellationToken);
-            await tx.CommitAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            // A storage failure before removal rolls back the SQL transaction.
+            // After removal, finish the commit independently of caller cancellation.
+            // SQL and filesystem remain non-atomic; a crash or uncertain commit
+            // still requires manual reconciliation against a backup.
+            await storage.DeleteAsync(document.StoragePath, CancellationToken.None);
+            using var commitTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try
+            {
+                await tx.CommitAsync(commitTimeout.Token);
+            }
+            catch (Exception)
+            {
+                // Do not claim either commit or rollback if SQL did not confirm it.
+                // No sensitive path, policy text, or connection detail in this message.
+                logger.LogError("Deletion commit could not be confirmed for DocumentId={DocumentId}. Manual reconciliation required.", id);
+                throw new InvalidOperationException("Document deletion could not be confirmed. Check the database and file backup before retrying.");
+            }
         }
         finally { aiGate.Exit(id); }
     }
