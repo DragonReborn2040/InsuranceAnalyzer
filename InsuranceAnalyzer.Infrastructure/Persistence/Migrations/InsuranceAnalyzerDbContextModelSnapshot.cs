@@ -22,6 +22,241 @@ namespace InsuranceAnalyzer.Infrastructure.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionRun", b =>
+                {
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Eligibility")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("FailureKind")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<DateTime?>("FinishedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Model")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Outcome")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<int>("PolicyDocumentId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("PromptVersion")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .IsRequired()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("SourceFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("StartedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PolicyDocumentId", "CreatedUtc");
+
+                    b.ToTable("AiExtractionRuns", t =>
+                        {
+                            t.HasCheckConstraint("CK_AiExtractionRuns_Provider", "[Provider] IN ('Mock', 'OpenAI')");
+                            t.HasCheckConstraint("CK_AiExtractionRuns_State", "[State] IN ('Pending', 'Running', 'Finished', 'Cancelled')");
+                            t.HasCheckConstraint("CK_AiExtractionRuns_Outcome", "[Outcome] IS NULL OR [Outcome] IN ('Succeeded', 'RequiresReview', 'NoFindings', 'MockCompleted', 'Disabled', 'NotEligible', 'AuthorizationRequired', 'StalePreparation', 'AlreadyInProgress', 'Failed')");
+                            t.HasCheckConstraint("CK_AiExtractionRuns_Eligibility", "[Eligibility] IS NULL OR [Eligibility] IN ('Ready', 'ReadyWithReview', 'DocumentNotFound', 'ProcessingIncomplete', 'InvalidPageRecords', 'NoUsableText', 'PrivacyPreparationFailed')");
+                            t.HasCheckConstraint("CK_AiExtractionRuns_Failure", "[FailureKind] IS NULL OR [FailureKind] IN ('AuthorizationRequired', 'BudgetExceeded', 'RequestLimit', 'Timeout', 'Authentication', 'RateLimited', 'ServiceUnavailable', 'Network', 'RequestRejected', 'Refused', 'Truncated', 'InvalidResponse', 'ContractViolation', 'StalePreparation', 'ProviderReportedFailure', 'Unexpected')");
+                            t.HasCheckConstraint("CK_AiExtractionRuns_SourceFingerprint", "[SourceFingerprint] IS NULL OR (LEN([SourceFingerprint]) = 64 AND [SourceFingerprint] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^0-9A-F]%')");
+                            t.HasCheckConstraint("CK_AiExtractionRuns_Timeline", "([StartedUtc] IS NULL OR [StartedUtc] >= [CreatedUtc]) AND ([FinishedUtc] IS NULL OR ([FinishedUtc] >= [CreatedUtc] AND ([StartedUtc] IS NULL OR [FinishedUtc] >= [StartedUtc])))");
+                            t.HasCheckConstraint("CK_AiExtractionRuns_Lifecycle", "([State] = 'Pending' AND [StartedUtc] IS NULL AND [FinishedUtc] IS NULL AND [Outcome] IS NULL) OR ([State] = 'Running' AND [StartedUtc] IS NOT NULL AND [FinishedUtc] IS NULL AND [Outcome] IS NULL) OR ([State] = 'Finished' AND [FinishedUtc] IS NOT NULL AND [Outcome] IS NOT NULL) OR ([State] = 'Cancelled' AND [FinishedUtc] IS NOT NULL AND [Outcome] IS NULL)");
+                            t.HasCheckConstraint("CK_AiExtractionRuns_FailureState", "[FailureKind] IS NULL OR [State] = 'Finished'");
+                        });
+                });
+
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionResult", b =>
+                {
+                    b.Property<int>("ContractVersion")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ExtractionStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ProposalJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("QualityReviewPerformed")
+                        .HasColumnType("bit");
+
+                    b.Property<long>("RunId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("RunId");
+
+                    b.ToTable("AiExtractionResults", t =>
+                        {
+                            t.HasCheckConstraint("CK_AiExtractionResults_Status", "[ExtractionStatus] IN ('Completed', 'NeedsReview', 'NoFindings')");
+                            t.HasCheckConstraint("CK_AiExtractionResults_ContractVersion", "[ContractVersion] > 0");
+                            t.HasCheckConstraint("CK_AiExtractionResults_ProposalJson", "ISJSON([ProposalJson], OBJECT) = 1");
+                        });
+                });
+
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiSourceEvidence", b =>
+                {
+                    b.Property<string>("FieldPath")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<int>("PageNumber")
+                        .HasColumnType("int");
+
+                    b.Property<long>("ResultId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("SourceOrdinal")
+                        .HasColumnType("int");
+
+                    b.HasKey("ResultId", "FieldPath", "SourceOrdinal");
+
+                    b.HasIndex("ResultId", "PageNumber");
+
+                    b.ToTable("AiSourceEvidence", t =>
+                        {
+                            t.HasCheckConstraint("CK_AiSourceEvidence_Location", "LEN([FieldPath]) > 0 AND [SourceOrdinal] >= 0 AND [PageNumber] > 0");
+                        });
+                });
+
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiQualityReviewFlag", b =>
+                {
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("FieldPath")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("int");
+
+                    b.Property<string>("PageNumbersJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<long>("ResultId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("ResultId", "Ordinal");
+
+                    b.ToTable("AiQualityReviewFlags", t =>
+                        {
+                            t.HasCheckConstraint("CK_AiQualityReviewFlags_Code", "[Code] IN ('LiteralValueNotSupported', 'PercentageNotSupported', 'DateNotClearlySupported', 'ClassificationNotSupported', 'RuleTextNotDirectlySupported', 'EmptyFinding')");
+                            t.HasCheckConstraint("CK_AiQualityReviewFlags_Location", "[Ordinal] >= 0 AND LEN([FieldPath]) > 0");
+                            t.HasCheckConstraint("CK_AiQualityReviewFlags_Pages", "ISJSON([PageNumbersJson], ARRAY) = 1");
+                        });
+                });
+
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionAuthorization", b =>
+                {
+                    b.Property<string>("ApprovedFingerprintHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("AuthorizedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime>("AuthorizedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ConsentVersion")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("ExpiresUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("RunId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("RunId");
+
+                    b.ToTable("AiExtractionAuthorizations", t =>
+                        {
+                            t.HasCheckConstraint("CK_AiExtractionAuthorizations_Fingerprint", "LEN([ApprovedFingerprintHash]) = 64 AND [ApprovedFingerprintHash] COLLATE Latin1_General_100_BIN2 NOT LIKE '%[^0-9A-F]%'");
+                            t.HasCheckConstraint("CK_AiExtractionAuthorizations_Metadata", "LEN([AuthorizedBy]) > 0 AND LEN([ConsentVersion]) > 0 AND ([ExpiresUtc] IS NULL OR [ExpiresUtc] > [AuthorizedUtc])");
+                        });
+                });
+
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiUsageDiagnostic", b =>
+                {
+                    b.Property<int?>("CachedInputTokens")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("EstimatedMaximumUsd")
+                        .HasPrecision(28, 12)
+                        .HasColumnType("decimal(28,12)");
+
+                    b.Property<int?>("InputTokens")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("OutputTokens")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("ReportedCostUsd")
+                        .HasPrecision(28, 12)
+                        .HasColumnType("decimal(28,12)");
+
+                    b.Property<long>("RunId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("TotalTokens")
+                        .HasColumnType("int");
+
+                    b.HasKey("RunId");
+
+                    b.ToTable("AiUsageDiagnostics", t =>
+                        {
+                            t.HasCheckConstraint("CK_AiUsageDiagnostics_Tokens", "([InputTokens] IS NULL AND [OutputTokens] IS NULL AND [CachedInputTokens] IS NULL AND [TotalTokens] IS NULL) OR ([InputTokens] IS NOT NULL AND [OutputTokens] IS NOT NULL AND [TotalTokens] IS NOT NULL AND [InputTokens] >= 0 AND [OutputTokens] >= 0 AND CONVERT(bigint, [InputTokens]) + [OutputTokens] = [TotalTokens] AND ([CachedInputTokens] IS NULL OR ([CachedInputTokens] >= 0 AND [CachedInputTokens] <= [InputTokens])))");
+                            t.HasCheckConstraint("CK_AiUsageDiagnostics_Cost", "[EstimatedMaximumUsd] >= 0 AND ([ReportedCostUsd] IS NULL OR ([ReportedCostUsd] >= 0 AND [TotalTokens] IS NOT NULL))");
+                        });
+                });
+
             modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.AuditLog", b =>
                 {
                     b.Property<long>("Id")
@@ -723,6 +958,60 @@ namespace InsuranceAnalyzer.Infrastructure.Persistence.Migrations
                 {
                     b.Navigation("Pages");
                 });
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionRun", b =>
+                {
+                    b.HasOne("InsuranceAnalyzer.Core.Entities.PolicyDocument", null)
+                        .WithMany()
+                        .HasForeignKey("PolicyDocumentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionResult", b =>
+                {
+                    b.HasOne("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionRun", null)
+                        .WithOne()
+                        .HasForeignKey("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionResult", "RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiSourceEvidence", b =>
+                {
+                    b.HasOne("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionResult", null)
+                        .WithMany()
+                        .HasForeignKey("ResultId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiQualityReviewFlag", b =>
+                {
+                    b.HasOne("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionResult", null)
+                        .WithMany()
+                        .HasForeignKey("ResultId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionAuthorization", b =>
+                {
+                    b.HasOne("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionRun", null)
+                        .WithOne()
+                        .HasForeignKey("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionAuthorization", "RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("InsuranceAnalyzer.Core.Entities.Ai.AiUsageDiagnostic", b =>
+                {
+                    b.HasOne("InsuranceAnalyzer.Core.Entities.Ai.AiExtractionRun", null)
+                        .WithOne()
+                        .HasForeignKey("InsuranceAnalyzer.Core.Entities.Ai.AiUsageDiagnostic", "RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
 #pragma warning restore 612, 618
         }
     }

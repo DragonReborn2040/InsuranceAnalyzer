@@ -1,4 +1,5 @@
 using InsuranceAnalyzer.Core.Entities;
+using InsuranceAnalyzer.Core.Entities.Ai;
 using Microsoft.EntityFrameworkCore;
 
 namespace InsuranceAnalyzer.Infrastructure.Persistence;
@@ -19,9 +20,17 @@ public sealed class InsuranceAnalyzerDbContext(DbContextOptions<InsuranceAnalyze
     public DbSet<CalculationAdjustment> CalculationAdjustments => Set<CalculationAdjustment>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
+    public DbSet<AiExtractionRun> AiExtractionRuns => Set<AiExtractionRun>();
+    public DbSet<AiExtractionResult> AiExtractionResults => Set<AiExtractionResult>();
+    public DbSet<AiSourceEvidence> AiSourceEvidence => Set<AiSourceEvidence>();
+    public DbSet<AiQualityReviewFlag> AiQualityReviewFlags => Set<AiQualityReviewFlag>();
+    public DbSet<AiExtractionAuthorization> AiExtractionAuthorizations => Set<AiExtractionAuthorization>();
+    public DbSet<AiUsageDiagnostic> AiUsageDiagnostics => Set<AiUsageDiagnostic>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        AiPersistenceConfiguration.Configure(modelBuilder);
 
         modelBuilder.Entity<Insurer>(e =>
         {
