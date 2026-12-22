@@ -1,5 +1,6 @@
 using InsuranceAnalyzer.Application.Ai;
 using Microsoft.Extensions.Options;
+using InsuranceAnalyzer.Infrastructure.Persistence;
 
 namespace InsuranceAnalyzer.Infrastructure.Ai;
 
@@ -56,9 +57,59 @@ public sealed class AiExtractionOrchestrator(
 
     public async Task<AiOrchestrationResult> ExecuteAsync(int documentId,
         AiExtractionAuthorization? authorization = null, CancellationToken cancellationToken = default)
+        => (await ExecuteGuardedAsync(documentId, authorization, null, cancellationToken)).Result;
+
+    internal Task<AiPersistedExtractionResult> ExecutePersistedAsync(int documentId,
+        AiPersistedAuthorization? authorization, IAiRunStore store, CancellationToken token)
+        => ExecuteGuardedAsync(documentId,
+            authorization is null ? null : new AiExtractionAuthorization(authorization.Fingerprint),
+            new RunContext(store, authorization), token);
+
+    private sealed class RunContext(IAiRunStore store, AiPersistedAuthorization? authorization)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!gate.TryEnter(documentId)) return new(AiOrchestrationOutcome.AlreadyInProgress);
+        internal IAiRunStore Store { get; } = store;
+        internal AiPersistedAuthorization? Authorization { get; } = authorization;
+        internal AiRunHandle? Handle { get; set; }
+        internal AiUsageDiagnostics? Usage { get; set; }
+    }
+
+    private async Task<AiPersistedExtractionResult> ExecuteGuardedAsync(int documentId,
+        AiExtractionAuthorization? authorization, RunContext? context, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!gate.TryEnter(documentId))
+            return new(null, new(AiOrchestrationOutcome.AlreadyInProgress));
+        try
+        {
+            AiOrchestrationResult result;
+            try
+            {
+                result = await ExecuteCoreAsync(documentId, authorization, context, token);
+                // Once terminal persistence starts, it wins over later caller
+                // cancellation. Never retry a potentially committed operation.
+                if (context?.Handle is not null) token.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                if (context?.Handle is { } cancelled)
+                {
+                    using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    await context.Store.CancelAsync(cancelled, context.Usage, cleanup.Token);
+                }
+                throw;
+            }
+            if (context?.Handle is not { } handle) return new(null, result);
+            // Short, independent local transaction. No provider call happens in it.
+            using var terminal = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var committed = await context.Store.CompleteAsync(handle, result, terminal.Token);
+            return new(handle.Id, committed);
+        }
+        finally { gate.Exit(documentId); }
+    }
+
+    private async Task<AiOrchestrationResult> ExecuteCoreAsync(int documentId,
+        AiExtractionAuthorization? authorization, RunContext? context, CancellationToken cancellationToken)
+    {
         AiInputEligibility? eligibility = null;
         AiUsageDiagnostics? usage = null;
         try
@@ -75,6 +126,7 @@ public sealed class AiExtractionOrchestrator(
             // use this exact private snapshot for both fingerprint and transport.
             settings = AiExecutionProviderFactory.Capture(configuration.CurrentValue);
             if (!Enabled(settings)) return new(AiOrchestrationOutcome.Disabled, eligibility);
+            AiOutboundPreview? approvedPreview = null;
             if (settings.Provider == "Mock")
             {
                 if (authorization is not null) return new(AiOrchestrationOutcome.StalePreparation, eligibility);
@@ -96,23 +148,44 @@ public sealed class AiExtractionOrchestrator(
                     return new(AiOrchestrationOutcome.StalePreparation, eligibility);
                 if (payload.Preview.EstimatedMaximumUsd > settings.OpenAI.MaxRequestCostUsd!.Value)
                     return new(AiOrchestrationOutcome.Failed, eligibility, Failure: AiFailureKind.BudgetExceeded);
+                approvedPreview = payload.Preview;
                 request = request with { ExternalAiAuthorized = true, AuthorizedFingerprint = authorization.Fingerprint };
             }
             else return new(AiOrchestrationOutcome.Failed, eligibility, Failure: AiFailureKind.RequestRejected);
 
+            if (context is not null)
+            {
+                var start = new AiRunStart(documentId, settings.Provider, approvedPreview?.Model,
+                    approvedPreview is null ? null : PolicyExtractionPrompt.Version,
+                    request.SourceFingerprint ?? "", input.Eligibility, context.Authorization,
+                    approvedPreview?.EstimatedMaximumUsd);
+                AiRunMapping.ValidateStart(start, DateTime.UtcNow);
+                try { context.Handle = await context.Store.StartAsync(start, cancellationToken); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (AiExtractionException) { throw; }
+                catch (AiPersistenceException) { throw; }
+                catch (Exception) { throw new AiPersistenceException(null); }
+                if (context.Handle is null)
+                    return new(AiOrchestrationOutcome.StalePreparation, eligibility, Failure: AiFailureKind.StalePreparation);
+                // The local transaction may have taken time. Refuse if consent
+                // expired or the captured execution configuration is now stale.
+                var current = AiExecutionProviderFactory.Capture(configuration.CurrentValue);
+                if (!Enabled(current)) return new(AiOrchestrationOutcome.Disabled, eligibility);
+                if (settings.Provider != current.Provider ||
+                    approvedPreview is not null &&
+                    !OpenAiPayloadPreparation.MatchesConfiguration(approvedPreview.Fingerprint, current.OpenAI))
+                    return new(AiOrchestrationOutcome.StalePreparation, eligibility, Failure: AiFailureKind.StalePreparation);
+                if (approvedPreview is not null && !AiRunMapping.ValidAuthorization(context.Authorization, DateTime.UtcNow))
+                    return new(AiOrchestrationOutcome.AuthorizationRequired, eligibility, Failure: AiFailureKind.AuthorizationRequired);
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             var result = await providers.Create(settings).ExtractAsync(request, cancellationToken);
+            usage = AiUsageValidation.Sanitize(result?.Usage);
+            if (context is not null) context.Usage = usage;
             cancellationToken.ThrowIfCancellationRequested();
-            usage = result?.Usage;
-            if (usage is { } diagnostics &&
-                (diagnostics.Usage is { IsValid: false } || diagnostics.EstimatedMaximumUsd < 0 ||
-                 diagnostics.ReportedCostUsd is < 0 ||
-                 diagnostics.Usage is null && diagnostics.ReportedCostUsd is not null))
-            {
-                usage = diagnostics.EstimatedMaximumUsd >= 0
-                    ? new AiUsageDiagnostics(null, diagnostics.EstimatedMaximumUsd, null) : null;
+            if (!AiUsageValidation.IsValid(result?.Usage))
                 return new(AiOrchestrationOutcome.Failed, eligibility, Usage: usage, Failure: AiFailureKind.ContractViolation);
-            }
             if (result is null || result.Provider != settings.Provider)
                 return new(AiOrchestrationOutcome.Failed, eligibility, Usage: usage, Failure: AiFailureKind.ContractViolation);
             AiPolicyExtractionResult normalized;
@@ -150,21 +223,26 @@ public sealed class AiExtractionOrchestrator(
             return new(outcome, eligibility, normalized, usage, QualityReviewFlags: qualityFlags);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (AiPersistenceException) { throw; }
         catch (AiExtractionException ex)
         {
+            var diagnostics = ex.Usage ?? usage;
+            usage = AiUsageValidation.Sanitize(diagnostics);
+            if (context is not null) context.Usage = usage;
             cancellationToken.ThrowIfCancellationRequested();
+            if (!AiUsageValidation.IsValid(diagnostics))
+                return new(AiOrchestrationOutcome.Failed, eligibility, Usage: usage, Failure: AiFailureKind.ContractViolation);
             return new(ex.Kind switch
             {
                 AiFailureKind.AuthorizationRequired => AiOrchestrationOutcome.AuthorizationRequired,
                 AiFailureKind.StalePreparation => AiOrchestrationOutcome.StalePreparation,
                 _ => AiOrchestrationOutcome.Failed
-            }, eligibility, Usage: ex.Usage ?? usage, Failure: ex.Kind);
+            }, eligibility, Usage: usage, Failure: ex.Kind);
         }
         catch (Exception)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return new(AiOrchestrationOutcome.Failed, eligibility, Usage: usage, Failure: AiFailureKind.Unexpected);
         }
-        finally { gate.Exit(documentId); }
     }
 }

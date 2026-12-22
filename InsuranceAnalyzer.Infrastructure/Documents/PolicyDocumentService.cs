@@ -1,6 +1,7 @@
 ﻿using InsuranceAnalyzer.Application.Documents;
 using InsuranceAnalyzer.Core.Entities;
 using InsuranceAnalyzer.Infrastructure.Documents.Extraction;
+using InsuranceAnalyzer.Infrastructure.Ai;
 using InsuranceAnalyzer.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -14,7 +15,8 @@ public sealed class PolicyDocumentService(
     IDocumentStorageService storage,
     HybridPdfTextExtractionService pdfTextExtractor,
     IOptions<DocumentStorageOptions> options,
-    ILogger<PolicyDocumentService> logger)
+    ILogger<PolicyDocumentService> logger,
+    AiExecutionGate aiGate)
     : IPolicyDocumentService, IPolicyDocumentSnapshotReader
 {
     public async Task<IReadOnlyList<PolicyDocumentDto>> GetAllAsync(
@@ -53,7 +55,7 @@ public sealed class PolicyDocumentService(
         return await ReadDocumentAsync(db, id, cancellationToken);
     }
 
-    private static async Task<PolicyDocumentDto?> ReadDocumentAsync(
+    internal static async Task<PolicyDocumentDto?> ReadDocumentAsync(
         InsuranceAnalyzerDbContext db, int id, CancellationToken cancellationToken)
     {
         return await db.PolicyDocuments
@@ -327,27 +329,36 @@ public sealed class PolicyDocumentService(
         int id,
         CancellationToken cancellationToken = default)
     {
-        await using var db =
-            await contextFactory.CreateDbContextAsync(
-                cancellationToken);
-
-        var document =
-            await db.PolicyDocuments
-                .SingleOrDefaultAsync(
-                    x => x.Id == id,
+        cancellationToken.ThrowIfCancellationRequested();
+        // Same singleton as both orchestration paths: never remove the PDF
+        // while an extraction or its terminal transaction is in progress.
+        if (!aiGate.TryEnter(id))
+            throw new InvalidOperationException("Document is busy with AI extraction or deletion. Retry later.");
+        try
+        {
+            await using var db =
+                await contextFactory.CreateDbContextAsync(
                     cancellationToken);
 
-        if (document is null)
-            return;
+            var document =
+                await db.PolicyDocuments
+                    .SingleOrDefaultAsync(
+                        x => x.Id == id,
+                        cancellationToken);
 
-        await storage.DeleteAsync(
-            document.StoragePath,
-            cancellationToken);
+            if (document is null)
+                return;
 
-        db.PolicyDocuments.Remove(document);
+            await storage.DeleteAsync(
+                document.StoragePath,
+                cancellationToken);
 
-        await db.SaveChangesAsync(
-            cancellationToken);
+            db.PolicyDocuments.Remove(document);
+
+            await db.SaveChangesAsync(
+                cancellationToken);
+        }
+        finally { aiGate.Exit(id); }
     }
     public async Task<IReadOnlyList<PolicyDocumentPageDto>> GetPagesAsync(
     int documentId,
@@ -363,7 +374,7 @@ public sealed class PolicyDocumentService(
         return await ReadPagesAsync(db, documentId, cancellationToken);
     }
 
-    private static async Task<IReadOnlyList<PolicyDocumentPageDto>> ReadPagesAsync(
+    internal static async Task<IReadOnlyList<PolicyDocumentPageDto>> ReadPagesAsync(
         InsuranceAnalyzerDbContext db, int documentId, CancellationToken cancellationToken)
     {
         var pages = await db.PolicyDocumentPages

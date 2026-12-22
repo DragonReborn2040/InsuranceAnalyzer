@@ -2,7 +2,8 @@ using System.Collections.Concurrent;
 
 namespace InsuranceAnalyzer.Infrastructure.Ai;
 
-// Singleton in DI. Never wait/queue an extraction behind another request.
+// Singleton in DI. Excludes concurrent execution and deletion of the same
+// document within this process. No wait/queue or cross-process guarantee.
 public sealed class AiExecutionGate
 {
     private readonly ConcurrentDictionary<int, byte> active = new();

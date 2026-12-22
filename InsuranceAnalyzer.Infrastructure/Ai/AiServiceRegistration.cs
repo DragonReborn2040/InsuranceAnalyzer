@@ -1,4 +1,6 @@
 using InsuranceAnalyzer.Application.Ai;
+using InsuranceAnalyzer.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -30,7 +32,12 @@ public static class AiServiceRegistration
 
         services.AddSingleton<AiExecutionGate>();
         services.AddSingleton<IAiExecutionProviderFactory, AiExecutionProviderFactory>();
-        services.AddScoped<IAiExtractionOrchestrator, AiExtractionOrchestrator>();
+        services.AddScoped<AiExtractionOrchestrator>();
+        services.AddScoped<IAiExtractionOrchestrator>(sp => sp.GetRequiredService<AiExtractionOrchestrator>());
+        services.AddScoped<IAiRunStore>(sp => new AiRunStore(
+            sp.GetRequiredService<IDbContextFactory<InsuranceAnalyzerDbContext>>()));
+        services.AddScoped<IAiPersistedExtractionService>(sp => new AiPersistedExtractionService(
+            sp.GetRequiredService<AiExtractionOrchestrator>(), sp.GetRequiredService<IAiRunStore>()));
         // Retain the low-level provider contract for existing callers/tests;
         // the orchestrator uses the factory with its own captured configuration.
         services.AddScoped<IAiPolicyExtractionProvider>(sp =>
